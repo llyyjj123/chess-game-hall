@@ -137,6 +137,10 @@ io.on('connection', (socket) => {
       hashes: null,
       disconnected: null,
       graceTimer: null,
+      lastMover: null,       // 最后一次成功落子/停着的一方
+      winnerKnown: false,    // 服务端是否已确定终局胜负（认输 / 超时 / 和棋 / 局面不一致）
+      winner: null,          // winnerKnown 为 true 时的胜方，和棋为 null
+      pendingDraw: null,     // 提出和棋的一方（'host' / 'joiner'），无提议时为 null
     };
     rooms.set(roomId, room);
     socket.join(roomId);
@@ -160,6 +164,10 @@ io.on('connection', (socket) => {
     room.turn = room.host.side;      // 由先手方开局
     room.seq = 0;
     room.hashes = null;
+    room.lastMover = null;
+    room.winnerKnown = false;
+    room.winner = null;
+    room.pendingDraw = null;
     resetClocks(room);
 
     socket.join(roomId);
@@ -215,22 +223,27 @@ io.on('connection', (socket) => {
 
     const mySide = room[who].side;
     if (mySide !== room.turn) {                           // 不是你的回合
-      socket.emit('move-rejected', { reason: 'not-your-turn', expect: room.turn });
+      socket.emit('move-rejected', { reason: 'not-your-turn', expect: room.turn, seq: room.seq });
       return;
     }
     if (seq !== room.seq + 1) {                           // 序号不连续（重放 / 跳号）
-      socket.emit('move-rejected', { reason: 'bad-seq', expect: room.seq + 1 });
+      socket.emit('move-rejected', { reason: 'bad-seq', expect: room.seq + 1, seq: room.seq });
       return;
     }
     if (consumeClock(room, mySide)) {                     // 超时
       room.status = 'finished';
+      room.winnerKnown = true;
+      room.winner = otherSideOf(room, mySide);
+      room.pendingDraw = null;
       io.to(roomId).emit('flag-fall', { side: mySide });
       return;
     }
 
     room.seq = seq;
     room.turn = otherSideOf(room, mySide);
+    room.lastMover = mySide;
     room.hashes = null;
+    room.pendingDraw = null;                              // 有人落子，之前的和棋提议自动作废
 
     socket.to(roomId).emit('opponent-move', { moveData, seq });
     socket.emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt });
@@ -248,21 +261,26 @@ io.on('connection', (socket) => {
     if (!who) return;
     const mySide = room[who].side;
     if (mySide !== room.turn) {
-      socket.emit('move-rejected', { reason: 'not-your-turn' });
+      socket.emit('move-rejected', { reason: 'not-your-turn', expect: room.turn, seq: room.seq });
       return;
     }
     if (seq !== room.seq + 1) {
-      socket.emit('move-rejected', { reason: 'bad-seq' });
+      socket.emit('move-rejected', { reason: 'bad-seq', expect: room.seq + 1, seq: room.seq });
       return;
     }
     if (consumeClock(room, mySide)) {
       room.status = 'finished';
+      room.winnerKnown = true;
+      room.winner = otherSideOf(room, mySide);
+      room.pendingDraw = null;
       io.to(roomId).emit('flag-fall', { side: mySide });
       return;
     }
     room.seq = seq;
     room.turn = otherSideOf(room, mySide);
+    room.lastMover = mySide;
     room.hashes = null;
+    room.pendingDraw = null;
     socket.to(roomId).emit('opponent-pass');
     io.to(roomId).emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt });
   });
@@ -277,6 +295,9 @@ io.on('connection', (socket) => {
     room.hashes[who] = hash;
     if (room.hashes.host && room.hashes.joiner && room.hashes.host !== room.hashes.joiner) {
       room.status = 'finished';
+      room.winnerKnown = true;
+      room.winner = null;
+      room.pendingDraw = null;
       console.warn(`[room] ${roomId} state mismatch at seq ${seq}`);
       io.to(roomId).emit('state-mismatch', { seq });
     }
@@ -286,8 +307,12 @@ io.on('connection', (socket) => {
   socket.on('resign', ({ roomId }) => {
     const room = rooms.get(roomId);
     if (!room || room.status !== 'playing') return;
-    if (!memberOf(room, socket.id)) return;
+    const who = memberOf(room, socket.id);
+    if (!who) return;
     room.status = 'finished';
+    room.winnerKnown = true;
+    room.winner = otherSideOf(room, room[who].side);
+    room.pendingDraw = null;
     socket.to(roomId).emit('opponent-resigned');
   });
 
@@ -295,17 +320,34 @@ io.on('connection', (socket) => {
   socket.on('draw-offer', ({ roomId }) => {
     const room = rooms.get(roomId);
     if (!room || room.status !== 'playing') return;
-    if (!memberOf(room, socket.id)) return;
-    socket.to(roomId).emit('draw-offer');
+    const who = memberOf(room, socket.id);
+    if (!who) return;
+    room.pendingDraw = who;                 // 记录提议方，接受方必须是另一方
+    socket.to(roomId).emit('draw-offer', { from: room[who].side });
   });
 
   socket.on('draw-accept', ({ roomId }) => {
     const room = rooms.get(roomId);
     if (!room || room.status !== 'playing') return;
-    if (!memberOf(room, socket.id)) return;
+    const who = memberOf(room, socket.id);
+    if (!who) return;
+    // 必须「对方提议过」才能接受 —— 原实现不校验，任一方发 draw-accept 即可单方面强制和棋
+    if (!room.pendingDraw || room.pendingDraw === who) return;
+    room.pendingDraw = null;
     room.status = 'finished';
-    socket.to(roomId).emit('draw-agreed');
-    socket.emit('draw-agreed');
+    room.winnerKnown = true;
+    room.winner = null;
+    io.to(roomId).emit('draw-agreed');
+  });
+
+  socket.on('draw-decline', ({ roomId }) => {
+    const room = rooms.get(roomId);
+    if (!room) return;
+    const who = memberOf(room, socket.id);
+    if (!who) return;
+    if (!room.pendingDraw || room.pendingDraw === who) return;
+    room.pendingDraw = null;
+    socket.to(roomId).emit('draw-declined');
   });
 
   /* ── 再来一局 ── */
@@ -313,8 +355,18 @@ io.on('connection', (socket) => {
     const room = rooms.get(roomId);
     if (!room) return;
     if (!memberOf(room, socket.id)) return;
-    room.lastWinner = winner;
-    socket.to(roomId).emit('rematch-request', { winner });
+    // 胜者先手由服务端判定，不再直接采信客户端自报：
+    // 认输 / 超时 / 和棋 / 局面不一致 → 服务端已知；正常终局（将死、连五）胜者必为最后落子方；
+    // 围棋按点目判定，服务端没有规则引擎，只能采信客户端上报的胜负（仅接受房间内两方的边）。
+    if (room.gameType === 'go') {
+      room.lastWinner = (winner === room.host.side || winner === room.joiner.side) ? winner : null;
+    } else if (room.winnerKnown) {
+      room.lastWinner = room.winner;
+    } else {
+      room.lastWinner = room.lastMover || null;
+    }
+    room.pendingDraw = null;
+    socket.to(roomId).emit('rematch-request', { winner: room.lastWinner });
   });
 
   socket.on('rematch-accept', ({ roomId }) => {
@@ -334,6 +386,10 @@ io.on('connection', (socket) => {
     room.turn = room.host.side;      // 由赢家（现 host）先行
     room.seq = 0;
     room.hashes = null;
+    room.lastMover = null;
+    room.winnerKnown = false;
+    room.winner = null;
+    room.pendingDraw = null;
     resetClocks(room);
 
     const payload = Object.assign({

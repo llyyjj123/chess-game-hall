@@ -119,9 +119,12 @@ class MultiplayerManager {
 
     // 走子被服务端拒绝。原先只往控制台打一行日志，玩家看不到任何反馈，
     // 表现为「点了没反应」—— 这里改成明确提示（同一原因只提示一次，避免刷屏）。
-    this.socket.on('move-rejected', ({ reason }) => {
+    this.socket.on('move-rejected', ({ reason, seq }) => {
       this.rejected = reason;
-      console.warn('[MP] move rejected:', reason);
+      // sendMove() 是先自增 seq 再发，被拒后服务端并没有前进 —— 必须回滚到服务端权威值，
+      // 否则本地 seq 永久超前，之后每一步都会被判 bad-seq，只能退房。
+      if (typeof seq === 'number') this.seq = seq;
+      console.warn('[MP] move rejected:', reason, '→ seq =', this.seq);
       if (this._lastRejected !== reason) {
         this._lastRejected = reason;
         const msg = reason === 'not-your-turn' ? '还没轮到你走棋'
@@ -206,7 +209,14 @@ class MultiplayerManager {
     this.socket.on('draw-offer', () => {
       if (confirm('对手提议和棋，是否同意？')) {
         this.socket.emit('draw-accept', { roomId: this.roomId });
+      } else {
+        // 必须显式告知服务端，否则 pendingDraw 一直挂着，对方以为你还在考虑
+        this.socket.emit('draw-decline', { roomId: this.roomId });
       }
+    });
+
+    this.socket.on('draw-declined', () => {
+      alert('对手拒绝了和棋提议');
     });
 
     this.socket.on('draw-agreed', () => {
