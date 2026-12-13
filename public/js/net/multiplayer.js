@@ -76,6 +76,8 @@ class MultiplayerManager {
               activeGame.multiplayer = true;
               activeGame.mySide = this.mySide;
               activeGame.opponentSide = this.oppSide;
+              // 同上：恢复席位后必须重算朝向（刷新页面后 multiplayer 曾为 false）
+              if (activeGame._calcSizes) activeGame._calcSizes();
               activeGame.render();
             }
           }
@@ -223,6 +225,10 @@ class MultiplayerManager {
         activeGame.mySide = this.mySide;
         activeGame.opponentSide = this.mySide === p.hostSide ? p.joinerSide : p.hostSide;
         setGameTurn(activeGame, activeGameId, p.turn);
+        // newGame() 是在 multiplayer=false 时算的 _calcSizes()，黑方视角不会翻转；
+        // 必须在这里补算一次并重绘，否则黑方看到的是对方视角（game-start / joinRoom 都有补，这里漏了）
+        if (activeGame._calcSizes) activeGame._calcSizes();
+        if (activeGame.render) activeGame.render();
       }
       updateMPPanel();
       updateUI();
