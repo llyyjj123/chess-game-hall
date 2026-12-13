@@ -115,11 +115,11 @@ class ChessGame {
         // Castling
         if(castlingRights){
           if(side===IC_WHITE){
-            if(castlingRights.wK&&!b[7][5]&&!b[7][6]&&b[7][7]&&b[7][7].type===IC_ROOK)addMove(7,6,{castle:'K'});
-            if(castlingRights.wQ&&!b[7][3]&&!b[7][2]&&!b[7][1]&&b[7][0]&&b[7][0].type===IC_ROOK)addMove(7,2,{castle:'Q'});
+            if(castlingRights.wK&&!b[7][5]&&!b[7][6]&&b[7][7]&&b[7][7].type===IC_ROOK&&b[7][7].side===IC_WHITE)addMove(7,6,{castle:'K'});
+            if(castlingRights.wQ&&!b[7][3]&&!b[7][2]&&!b[7][1]&&b[7][0]&&b[7][0].type===IC_ROOK&&b[7][0].side===IC_WHITE)addMove(7,2,{castle:'Q'});
           }else{
-            if(castlingRights.bK&&!b[0][5]&&!b[0][6]&&b[0][7]&&b[0][7].type===IC_ROOK)addMove(0,6,{castle:'K'});
-            if(castlingRights.bQ&&!b[0][3]&&!b[0][2]&&!b[0][1]&&b[0][0]&&b[0][0].type===IC_ROOK)addMove(0,2,{castle:'Q'});
+            if(castlingRights.bK&&!b[0][5]&&!b[0][6]&&b[0][7]&&b[0][7].type===IC_ROOK&&b[0][7].side===IC_BLACK)addMove(0,6,{castle:'K'});
+            if(castlingRights.bQ&&!b[0][3]&&!b[0][2]&&!b[0][1]&&b[0][0]&&b[0][0].type===IC_ROOK&&b[0][0].side===IC_BLACK)addMove(0,2,{castle:'Q'});
           }
         }
         break;
@@ -237,6 +237,17 @@ class ChessGame {
         if (m.fromCol === 7) nCr.bK = false;
       }
     }
+    // 车在原位被吃掉 → 对应方向的易位权也要失效（原实现只在自己走车时清权利）
+    const cap = b[m.toRow][m.toCol] || (m.enPassant ? b[m.fromRow][m.toCol] : null);
+    if (cap && cap.type === IC_ROOK) {
+      if (m.toRow === 7) {
+        if (m.toCol === 0) nCr.wQ = false;
+        if (m.toCol === 7) nCr.wK = false;
+      } else if (m.toRow === 0) {
+        if (m.toCol === 0) nCr.bQ = false;
+        if (m.toCol === 7) nCr.bK = false;
+      }
+    }
     return { cr: nCr, ep: nEp };
   }
 
@@ -253,6 +264,13 @@ class ChessGame {
     if (piece && piece.type === IC_PAWN) {
       const promoRow = piece.side === IC_BLACK ? 7 : 0;
       if (m.toRow === promoRow) s[m.toRow][m.toCol].type = IC_QUEEN;
+    }
+    // 易位时车必须跟着挪 —— 原实现漏了这步，搜索以为车还留在 h1/a1，
+    // 王的安全与车的出动都被误判（困难/大师档可能因此拒绝或误选易位）
+    if (m.castle) {
+      const rkRow = m.toRow;
+      if (m.castle === 'K') { s[rkRow][5] = s[rkRow][7]; s[rkRow][7] = null; }
+      else { s[rkRow][3] = s[rkRow][0]; s[rkRow][0] = null; }
     }
     return s;
   }
@@ -291,6 +309,16 @@ class ChessGame {
     if (move.enPassant) {
       captured = nb[move.fromRow][move.toCol];
       nb[move.fromRow][move.toCol] = null;
+    }
+    // 车在原位被吃掉 → 对应方向的易位权失效（原实现只在自己走车时清权利）
+    if (captured && captured.type === IC_ROOK) {
+      if (move.toRow === 7) {
+        if (move.toCol === 0) this.castlingRights.wQ = false;
+        if (move.toCol === 7) this.castlingRights.wK = false;
+      } else if (move.toRow === 0) {
+        if (move.toCol === 0) this.castlingRights.bQ = false;
+        if (move.toCol === 7) this.castlingRights.bK = false;
+      }
     }
     nb[move.toRow][move.toCol] = nb[move.fromRow][move.fromCol];
     nb[move.fromRow][move.fromCol] = null;

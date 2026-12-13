@@ -156,6 +156,31 @@ test('国象：移动一侧的车只失效该侧易位权', () => {
   assert.equal(ic.castlingRights.bQ, true, '后翼不应受影响');
 });
 
+test('国象：车在原位被吃掉后易位权失效（回归）', () => {
+  ic.init();
+  clearBoard(ic, 8, 8);
+  ic.board[7][4] = { type: IC_KING, side: IC_WHITE };
+  ic.board[7][0] = { type: IC_ROOK, side: IC_WHITE }; // a1 车
+  ic.board[0][4] = { type: IC_KING, side: IC_BLACK };
+  ic.board[0][0] = { type: IC_ROOK, side: IC_BLACK }; // 黑车 a8 → 吃 a1
+  ic.castlingRights = { wK: false, wQ: true, bK: false, bQ: false };
+
+  ic._applyMove({ fromRow: 0, fromCol: 0, toRow: 7, toCol: 0 }, ic.board[0][0]);
+  assert.equal(ic.castlingRights.wQ, false, 'a1 的车被吃掉后后翼易位权应失效');
+});
+
+test('国象：角上是敌车时不生成易位着法（回归）', () => {
+  ic.init();
+  clearBoard(ic, 8, 8);
+  ic.board[7][4] = { type: IC_KING, side: IC_WHITE };
+  ic.board[7][7] = { type: IC_ROOK, side: IC_BLACK }; // h1 上是敌车
+  ic.board[0][4] = { type: IC_KING, side: IC_BLACK };
+  ic.castlingRights = { wK: true, wQ: false, bK: false, bQ: false };
+
+  const moves = ic._getLegalMoves(ic.board, 7, 4, ic.castlingRights, null);
+  assert.ok(!moves.some((m) => m.castle), 'h1 不是己方车时不应提供易位');
+});
+
 test('国象：兵到底线自动升变为后', () => {
   ic.init();
   clearBoard(ic, 8, 8);
@@ -370,4 +395,36 @@ test('围棋：联机对手落子后必须把回合交还己方（回归）', ()
   go.applyOpponentMove({ row: 4, col: 4 });
   assert.equal(go.board[4][4], 2, '应落下对手的白子');
   assert.equal(go.currentPlayer, 1, '回合必须交还己方（黑），否则 handleClick 永远 return');
+});
+
+test('围棋：提子方是多子块且只剩一气时不设劫点（回归）', () => {
+  go.init();
+  // 黑 (3,5)(4,4)(4,6) 围住白 (4,5)；白 (5,4)(5,6)(7,5)(6,4)(6,6) 封住黑 (5,5)(6,5) 的外侧
+  go.board[3][5] = 1;
+  go.board[4][4] = 1;
+  go.board[4][6] = 1;
+  go.board[6][5] = 1;
+  go.board[4][5] = 2;
+  go.board[5][4] = 2;
+  go.board[5][6] = 2;
+  go.board[7][5] = 2;
+  go.board[6][4] = 2;
+  go.board[6][6] = 2;
+  go.currentPlayer = 1;
+  go._placeStone(5, 5); // 提掉 (4,5) 的白子，此时黑块 {(5,5),(6,5)} 只剩 (4,5) 一气
+  assert.equal(go.board[4][5], 0, '白子应被提掉');
+  assert.equal(go.koPoint, null, '提子方是 2 子块 → 回提不构成劫，不应禁着');
+});
+
+test('围棋：共用气不重复计数（回归）', () => {
+  go.init();
+  go.board[0][0] = 1;
+  go.board[0][1] = 1;
+  go.board[1][1] = 1;
+  // 用白子把这一块的外侧封死，只留 (1,0) 一口气
+  go.board[0][2] = 2;
+  go.board[1][2] = 2;
+  go.board[2][1] = 2;
+  // (1,0) 同时邻接 (0,0) 与 (1,1)，按气点去重后应只算 1 口气
+  assert.equal(go._countLiberties(go.board, 0, 0, 1), 1, '同一个气点不应被数两次');
 });

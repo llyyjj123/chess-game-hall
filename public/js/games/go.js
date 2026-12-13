@@ -163,7 +163,11 @@ class GoGame {
         // sim 里已清空、而落子前的 board 里是对方子 → 这就是被提掉的那一子
         if (sim[nr][nc] === 0 && this.board[nr][nc] === opp) { capR = nr; capC = nc; break; }
       }
-      if (capR >= 0 && this._countLiberties(sim, r, c, this.currentPlayer) === 1) {
+      // 还要求提子方是**单子**：若是一块多子只剩一气，对方回提会提掉整块，
+      // 局面并不重复，属于合法着法，不能禁
+      if (capR >= 0
+          && this._countLiberties(sim, r, c, this.currentPlayer) === 1
+          && this._countGroup(sim, r, c, this.currentPlayer) === 1) {
         this.koPoint = { row: capR, col: capC };
       }
     }
@@ -450,8 +454,8 @@ class GoGame {
 
   _countLiberties(b, r, c, player) {
     const visited = new Set();
+    const liberties = new Set();   // 按气点去重：一口气可能同时邻接块内多颗子
     const stack = [{r, c}];
-    let liberties = 0;
     while (stack.length > 0) {
       const {r: cr, c: cc} = stack.pop();
       const key = cr * this.boardSize + cc;
@@ -460,13 +464,13 @@ class GoGame {
       for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
         const nr = cr + dr, nc = cc + dc;
         if (nr < 0 || nr >= this.boardSize || nc < 0 || nc >= this.boardSize) continue;
-        if (b[nr][nc] === 0) liberties++;
+        if (b[nr][nc] === 0) liberties.add(nr * this.boardSize + nc);
         else if (b[nr][nc] === player && !visited.has(nr * this.boardSize + nc)) {
           stack.push({r: nr, c: nc});
         }
       }
     }
-    return liberties;
+    return liberties.size;
   }
 
   _countGroup(b, r, c, player) {
