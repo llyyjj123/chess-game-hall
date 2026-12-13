@@ -4,7 +4,9 @@
    失败时 reject，由各棋种的 _scheduleAI 回退到同步搜索（保持原有可用性）。
    =============================================================== */
 
-const AI = (() => {
+// 注意：全局名用 AIEngine 而不是 AI —— 浏览器里 AI 已是内置全局（Chrome 的内置 AI API），
+// 用 const AI 声明会与它冲突（ESLint no-redeclare 报错；若该全局不可配置还会直接 SyntaxError）。
+const AIEngine = (() => {
   let worker = null;
   let workerBroken = false;   // Worker 脚本加载失败 / 运行时崩溃 → 永久回退同步
   let seq = 0;
@@ -34,7 +36,7 @@ const AI = (() => {
         }
       };
       return w;
-    } catch (e) {
+    } catch {
       workerBroken = true;
       return null;
     }

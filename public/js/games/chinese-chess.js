@@ -137,9 +137,11 @@ class ChineseChessGame {
           let jumped=false;
           for(let i=1;i<10;i++){const tr=row+d*i,tc=col+r*i;if(!this._inBounds(tr,tc))break;const t=b[tr][tc];if(!jumped){if(t){jumped=true;}else addMove(tr,tc);}else{if(t){if(t.side===opp)addMove(tr,tc);break;}}}
         }break;
-      case CC_PAWN:
+      case CC_PAWN: {
         const fwd=side===RED?-1:1;addMove(row+fwd,col);
-        if(this._crossedRiver(row,side)){addMove(row,col-1);addMove(row,col+1);}break;
+        if(this._crossedRiver(row,side)){addMove(row,col-1);addMove(row,col+1);}
+        break;
+      }
     }
     return moves;
   }
@@ -254,7 +256,7 @@ class ChineseChessGame {
     else { fromCol = move.fromCol + 1; toCol = move.toCol + 1; }
     const dRow = move.toRow - move.fromRow;
     const dCol = move.toCol - move.fromCol;
-    let dir = '';
+    let dir;
     if (dCol !== 0) { dir = '平'; }
     else { dir = side === RED ? (dRow < 0 ? '进' : '退') : (dRow > 0 ? '进' : '退'); }
     return `${name}${fromCol}${dir}${toCol}`;
@@ -467,10 +469,10 @@ class ChineseChessGame {
         this._applyAIMove(move);
       };
       // 搜索放进 Worker，主线程不阻塞；失败时回退同步搜索
-      AI.search('chinese-chess', { board: this.board, difficulty: this.difficulty })
+      AIEngine.search('chinese-chess', { board: this.board, difficulty: this.difficulty })
         .then(done)
         .catch((err) => {
-          if (AI.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
+          if (AIEngine.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
           console.warn('[CC] Worker 搜索失败，回退同步搜索：', err && err.message);
           let move;
           try { move = this._getAIMove(); }
@@ -501,7 +503,6 @@ class ChineseChessGame {
       updateUI();
       return;
     }
-    const piece = this.board[move.fromRow][move.fromCol];
     const notation = this._getMoveNotation(move, this.board);
     const from = getBoardXY(move.fromRow, move.fromCol);
     const to = getBoardXY(move.toRow, move.toCol);
@@ -645,7 +646,7 @@ class ChineseChessGame {
     this.gameOver = false; this.gameResult = ''; this.aiThinking = false; this.lastMove = null;
     this.winnerSide = null;
     this._aiToken = (this._aiToken || 0) + 1;   // 作废任何在途的搜索结果
-    AI.cancel();
+    AIEngine.cancel();
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     this._calcSizes();
     currentRenderFn = () => this.render();
@@ -839,7 +840,7 @@ class ChineseChessGame {
   // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上
   cleanup() {
     this._aiToken = (this._aiToken || 0) + 1;
-    AI.cancel();
+    AIEngine.cancel();
     this.aiThinking = false;
   }
 }

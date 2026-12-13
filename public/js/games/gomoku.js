@@ -10,7 +10,6 @@
 
 const GK_SIZE = 19;
 const GK_DIRS = [[1,0],[0,1],[1,1],[1,-1]];
-const GK_DIRS8 = [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]];
 
 class GomokuGame {
   constructor(canvas, ctx) {
@@ -20,7 +19,7 @@ class GomokuGame {
   }
 
   init() {
-    this.gkSize = 19;
+    this.gkSize = GK_SIZE;
     this.board = Array.from({length: this.gkSize}, () => Array(this.gkSize).fill(0));
     this.currentPlayer = 1;
     this.moveHistory = [];
@@ -88,8 +87,6 @@ class GomokuGame {
     this.lastMove = { row: r, col: c };
     this.moveHistory.push({ row: r, col: c, player, boardBefore });
 
-    const pieceCh = player === 1 ? '●' : '○';
-    const pieceClr = player === 1 ? '#1a1a1a' : '#e8e8e8';
     currentRenderFn = () => this.render();
     const from = getBoardXY(r, c);
 
@@ -426,13 +423,13 @@ class GomokuGame {
         this._applyAIMove(move);
       };
       // 搜索放进 Worker，主线程不阻塞；失败时回退同步搜索
-      AI.search('gomoku', {
+      AIEngine.search('gomoku', {
         board: this.board, gkSize: this.gkSize,
         humanColor: this.humanColor, difficulty: this.difficulty,
       })
         .then(done)
         .catch((err) => {
-          if (AI.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
+          if (AIEngine.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
           console.warn('[GK] Worker 搜索失败，回退同步搜索：', err && err.message);
           let move;
           try { move = this._getAIMove(); }
@@ -478,7 +475,7 @@ class GomokuGame {
     this.aiThinking = false; this.lastMove = null; this.winningCells = []; this.statusDotClass = 'white';
     this.winnerSide = null;
     this._aiToken = (this._aiToken || 0) + 1;   // 作废任何在途的搜索结果
-    AI.cancel();
+    AIEngine.cancel();
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     currentRenderFn = () => this.render();
     this.render();
@@ -656,7 +653,7 @@ class GomokuGame {
   // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上
   cleanup() {
     this._aiToken = (this._aiToken || 0) + 1;
-    AI.cancel();
+    AIEngine.cancel();
     this.aiThinking = false;
   }
 }

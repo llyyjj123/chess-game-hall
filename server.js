@@ -21,7 +21,7 @@ const EVENTS_PER_SEC  = 40;          // 单连接事件限流
 function isOriginAllowed(origin, hostHeader) {
   if (!origin) return true;
   if (ALLOWED_ORIGINS.length) return ALLOWED_ORIGINS.includes(origin);
-  try { return new URL(origin).host === hostHeader; } catch (e) { return false; }
+  try { return new URL(origin).host === hostHeader; } catch { return false; }
 }
 
 const io = new Server(httpServer, {

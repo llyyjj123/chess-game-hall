@@ -10,7 +10,6 @@
 const canvas = document.getElementById('boardCanvas');
 const ctx = canvas.getContext('2d');
 
-let cellSize, paddingX, paddingY;
 let getBoardXY; // function(row, col) => {x, y} — set by each game
 
 // ── 高清屏（DPR）适配 ────────────────────────────────────────────

@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main, optimize/local]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # --ignore-scripts：跳过 electron 的 postinstall（要下载约 200MB 二进制），
+      # lint 与测试都用不到它。
+      - run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test

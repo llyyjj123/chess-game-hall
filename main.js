@@ -1,5 +1,4 @@
 const { app, BrowserWindow, shell } = require('electron');
-const path = require('path');
 
 // 服务器地址 - 修改这里指向你的服务器
 const SERVER_URL = 'http://47.116.23.114:8080';

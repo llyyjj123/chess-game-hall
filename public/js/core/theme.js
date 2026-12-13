@@ -22,7 +22,7 @@
   function apply(theme) {
     root.dataset.theme = theme;
     syncLabel();
-    try { localStorage.setItem('chess-theme', theme); } catch (e) { /* 隐私模式忽略 */ }
+    try { localStorage.setItem('chess-theme', theme); } catch { /* 隐私模式忽略 */ }
     // 棋盘配色来自 CSS 变量，缓存必须失效后重绘
     if (typeof invalidateThemeCache === 'function') invalidateThemeCache();
     if (typeof activeGame !== 'undefined' && activeGame && activeGame.render) activeGame.render();

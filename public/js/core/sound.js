@@ -9,12 +9,12 @@ let _ac = null;
 
 function audioCtx() {
   if (_ac) {
-    if (_ac.state === 'suspended') { try { _ac.resume(); } catch (e) {} }
+    if (_ac.state === 'suspended') { try { _ac.resume(); } catch {} }
     return _ac;
   }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
-  try { _ac = new AC(); } catch (e) { return null; }
+  try { _ac = new AC(); } catch { return null; }
   return _ac;
 }
 

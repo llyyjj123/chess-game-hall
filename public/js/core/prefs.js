@@ -11,13 +11,13 @@ function prefGet(key, def) {
   try {
     const v = localStorage.getItem(PREF_PREFIX + key);
     return v === null ? def : v;
-  } catch (e) {
+  } catch {
     return def; // 隐私模式 / 禁用存储时静默降级
   }
 }
 
 function prefSet(key, val) {
-  try { localStorage.setItem(PREF_PREFIX + key, String(val)); } catch (e) {}
+  try { localStorage.setItem(PREF_PREFIX + key, String(val)); } catch {}
 }
 
 /* ── 难度（四个游戏共用） ── */

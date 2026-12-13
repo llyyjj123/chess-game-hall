@@ -187,8 +187,6 @@ class GoGame {
     this.moveHistory.push({ row: r, col: c, player: this.currentPlayer, boardBefore, koPoint: this.koPoint ? {...this.koPoint} : null });
     this.passCount = 0;
 
-    const pieceCh = this.currentPlayer === 1 ? '●' : '○';
-    const pieceClr = this.currentPlayer === 1 ? '#1a1a1a' : '#e8e8e8';
     currentRenderFn = () => this.render();
     const from = getBoardXY(r, c);
     animatePulse(from.x, from.y, 'rgba(255,200,80,0.9)', this.stoneR, 500);
@@ -278,7 +276,7 @@ class GoGame {
   _floodFillTerritory(visited, startR, startC) {
     const stack = [{r: startR, c: startC}];
     let count = 0;
-    let owner = 0; // 0 = none/neutral, 1 = black, 2 = white, 3 = both (dame)
+    let owner; // 0 = none/neutral, 1 = black, 2 = white, 3 = both (dame)
     let foundBlack = false, foundWhite = false;
 
     while (stack.length > 0) {
@@ -505,14 +503,14 @@ class GoGame {
         this._applyAIMove(move);
       };
       // 搜索放进 Worker，主线程不阻塞；失败时回退同步搜索
-      AI.search('go', {
+      AIEngine.search('go', {
         board: this.board, boardSize: this.boardSize, koPoint: this.koPoint,
         humanColor: this.humanColor, difficulty: this.difficulty,
         historyLen: this.moveHistory.length,
       })
         .then(done)
         .catch((err) => {
-          if (AI.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
+          if (AIEngine.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
           console.warn('[GO] Worker 搜索失败，回退同步搜索：', err && err.message);
           let move;
           try { move = this._getAIMove(); }
@@ -556,7 +554,7 @@ class GoGame {
     this.aiThinking = false; this.lastMove = null;
     this.winnerSide = null;
     this._aiToken = (this._aiToken || 0) + 1;   // 作废任何在途的搜索结果
-    AI.cancel();
+    AIEngine.cancel();
     this.blackPrisoners = 0; this.whitePrisoners = 0;
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     this.statusDotClass = 'white';
@@ -800,7 +798,7 @@ class GoGame {
   // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上
   cleanup() {
     this._aiToken = (this._aiToken || 0) + 1;
-    AI.cancel();
+    AIEngine.cancel();
     this.aiThinking = false;
   }
 }

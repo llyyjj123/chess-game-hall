@@ -137,7 +137,7 @@ class ChessGame {
       case IC_KNIGHT:
         for(const[dr,dc]of[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]])addMove(row+dr,col+dc);
         break;
-      case IC_PAWN:
+      case IC_PAWN: {
         const fwd=side===IC_WHITE?-1:1;
         const startRow=side===IC_WHITE?6:1;
         // 兵若出现在底线（仅搜索中可能出现），不生成前进着法，避免越界读取
@@ -153,6 +153,7 @@ class ChessGame {
           }
         }
         break;
+      }
     }
     return moves;
   }
@@ -345,9 +346,8 @@ class ChessGame {
   _notation(move, board) {
     const piece=board[move.fromRow][move.fromCol];
     if(!piece)return '';
-    const fCol=String.fromCharCode(97+move.fromCol);
     const tCol=String.fromCharCode(97+move.toCol);
-    const fRow=8-move.fromRow,tRow=8-move.toRow;
+    const tRow=8-move.toRow;
     const name=piece.type===IC_PAWN?'':['N','B','R','Q','K'][piece.type-1];
     const cap=board[move.toRow][move.toCol]?'x':'';
     let extra='';
@@ -665,13 +665,13 @@ class ChessGame {
         this._applyAIMove(move);
       };
       // 搜索放进 Worker，主线程不阻塞；失败时回退同步搜索
-      AI.search('chess', {
+      AIEngine.search('chess', {
         board: this.board, castlingRights: this.castlingRights,
         enPassantTarget: this.enPassantTarget, difficulty: this.difficulty,
       })
         .then(done)
         .catch((err) => {
-          if (AI.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
+          if (AIEngine.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
           console.warn('[IC] Worker 搜索失败，回退同步搜索：', err && err.message);
           let move;
           try { move = this._getAIMove(); }
@@ -779,7 +779,7 @@ class ChessGame {
     this.gameOver = false; this.gameResult = ''; this.aiThinking = false; this.lastMove = null;
     this.winnerSide = null;
     this._aiToken = (this._aiToken || 0) + 1;   // 作废任何在途的搜索结果
-    AI.cancel();
+    AIEngine.cancel();
     this.castlingRights = { wK: true, wQ: true, bK: true, bQ: true };
     this.enPassantTarget = null; this.promotionPending = null;
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
@@ -992,7 +992,7 @@ class ChessGame {
   // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上
   cleanup() {
     this._aiToken = (this._aiToken || 0) + 1;
-    AI.cancel();
+    AIEngine.cancel();
     this.aiThinking = false;
   }
 }
