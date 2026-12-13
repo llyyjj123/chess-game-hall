@@ -727,12 +727,8 @@ class ChineseChessGame {
       }
     }
 
-    const slideAnim = animations.find(a => a.type === 'slide');
-    let slideFromR = -1, slideFromC = -1;
-    if (slideAnim && this.lastMove) { slideFromR = this.lastMove.fromRow; slideFromC = this.lastMove.fromCol; }
     for (let r = 0; r < 10; r++) {
       for (let c = 0; c < 9; c++) {
-        if (slideAnim && r === slideFromR && c === slideFromC) continue;
         const piece = this.board[r][c];
         if (piece) this._drawPiece(r, c, piece);
       }

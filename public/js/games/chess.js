@@ -640,21 +640,6 @@ class ChessGame {
     });
   }
 
-  _doAIMoveDirect(move) {
-    // Emergency fallback: apply AI move directly
-    const piece = this.board[move.fromRow][move.fromCol];
-    if (!piece) return;
-    const captured = this.board[move.toRow][move.toCol];
-    this.board[move.toRow][move.toCol] = piece;
-    this.board[move.fromRow][move.fromCol] = null;
-    if (captured) this.capturedByBlack.push(captured);
-    this.lastMove = move;
-    this.currentTurn = IC_WHITE;
-    updateMoveLog(this._notation(move, this.board));
-    this._checkGameEnd(IC_BLACK);
-    this._soundAfterMove(captured, IC_BLACK);
-  }
-
   _scheduleAI() {
     this.aiThinking = true;
     updateUI();
@@ -714,15 +699,11 @@ class ChessGame {
       return;
     }
     this.aiThinking = false;
-    const allMoves = this._allLegalMoves(this.board, IC_BLACK, this.castlingRights, this.enPassantTarget);
-    if (allMoves.length === 0) {
-      this.gameOver = true;
-      const mated = this._isInCheck(this.board, IC_BLACK);
-      this.winnerSide = mated ? 'white' : null;
-      this.gameResult = mated ? '白方获胜！将杀！' : '平局！逼和';
-    } else {
-      this._doAIMoveDirect(allMoves[Math.floor(Math.random() * allMoves.length)]);
-    }
+    // _getAIMove() 只在「无合法着法」时返回 null，所以这里必然是终局
+    this.gameOver = true;
+    const mated = this._isInCheck(this.board, IC_BLACK);
+    this.winnerSide = mated ? 'white' : null;
+    this.gameResult = mated ? '白方获胜！将杀！' : '平局！逼和';
     updateUI();
   }
 
@@ -877,13 +858,8 @@ class ChessGame {
     }
 
     // Draw pieces
-    const slideAnim = animations.find(a => a.type === 'slide');
-    let slideFromR = -1, slideFromC = -1;
-    if (slideAnim && this.lastMove) { slideFromR = this.lastMove.fromRow; slideFromC = this.lastMove.fromCol; }
-
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
-        if (slideAnim && r === slideFromR && c === slideFromC) continue;
         const piece = this.board[r][c];
         if (piece) this._drawPiece(r, c, piece);
       }

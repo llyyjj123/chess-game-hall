@@ -13,9 +13,7 @@ const SHARED_GLOBALS = [
   'diffButtonsHTML', 'GO_SIZES', 'loadBoardSize', 'saveBoardSize', 'sizeButtonsHTML',
   // core/anim.js
   'animations', 'animFrameId', 'currentRenderFn', 'startAnimLoop',
-  'drawTrailAnim', 'drawPulseAnim', 'drawSlideAnim',
-  'animateTrail', 'animatePulse', 'animateSlide', 'animateMove', 'animateAIMove',
-  'hasActiveAnimations',
+  'drawPulseAnim', 'animatePulse', 'hasActiveAnimations',
   // core/platform.js
   'activeGame', 'activeGameId', 'gameInstances', 'registerGame', 'switchGame',
   'updateSidePanel', 'updateUI', 'updateMoveLog', 'clearMoveLog',
