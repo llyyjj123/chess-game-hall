@@ -2,10 +2,13 @@
   "name": "chess-game-hall",
   "version": "1.0.0",
   "description": "四合一棋类游戏大厅：中国象棋 / 五子棋 / 国际象棋 / 围棋，支持单机 AI 与联机对战",
-  "main": "server.js",
+  "main": "main.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "electron": "electron .",
+    "build": "electron-builder --win",
+    "build:portable": "electron-builder --win portable"
   },
   "repository": {
     "type": "git",
@@ -26,9 +29,28 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "docx": "^9.7.1",
     "express": "^4.18.0",
     "socket.io": "^4.8.3"
+  },
+  "devDependencies": {
+    "docx": "^9.7.1",
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.chess.gamehall",
+    "productName": "棋类游戏大厅",
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "files": [
+      "main.js",
+      "public/**/*"
+    ]
   },
   "bugs": {
     "url": "https://github.com/llyyjj123/chess-game-hall/issues"
