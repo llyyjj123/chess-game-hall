@@ -593,6 +593,7 @@ class GoGame {
     if (this.board[data.row][data.col] !== 0) return;
     if (this.koPoint && this.koPoint.row === data.row && this.koPoint.col === data.col) return;
     const oppNum = this.mySide === 'black' ? 2 : 1;
+    if (this._isSuicide(data.row, data.col, oppNum)) return;   // 与 handleClick 的校验保持一致
     this.currentPlayer = oppNum;
     this._placeStone(data.row, data.col);
     this.render();

@@ -48,6 +48,7 @@ class MultiplayerManager {
     this.clock = null;
     this.turn = null;
     this.turnStartedAt = 0;
+    this.clockOffset = 0;
     this.offline = false;
     this.rejected = null;
     this._ticker = null;
@@ -260,6 +261,9 @@ class MultiplayerManager {
     if (p.turn) this.turn = p.turn;
     if (p.turnStartedAt) this.turnStartedAt = p.turnStartedAt;
     if (typeof p.seq === 'number') this.seq = p.seq;
+    // 服务端与本机时钟的偏差：turnStartedAt 是服务端时间戳，
+    // 直接和本机 Date.now() 相减会随时钟偏差整体偏移
+    if (typeof p.serverNow === 'number') this.clockOffset = p.serverNow - Date.now();
   }
 
   /* ── 房间操作 ── */
@@ -418,7 +422,7 @@ function renderClocks() {
   if (!mp.clock || !mp.roomId || !mp.turn) { box.style.display = 'none'; return; }
   box.style.display = '';
 
-  const now = Date.now();
+  const now = Date.now() + (mp.clockOffset || 0);
   const elapsed = now - (mp.turnStartedAt || now);
   const remaining = (side) => {
     const base = mp.clock[side];

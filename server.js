@@ -142,6 +142,7 @@ function clockPayload(room) {
     turn: room.turn,
     turnStartedAt: room.turnStartedAt,
     seq: room.seq,
+    serverNow: Date.now(),   // 客户端据此校正本地时钟偏差，否则倒计时会整体偏移
   };
 }
 
