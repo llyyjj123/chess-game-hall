@@ -88,7 +88,7 @@
 ### 1. 前端零依赖、零构建
 
 没有 webpack / vite / rollup，`package.json` 里也没有任何前端依赖。`public/` 下的文件改完刷新浏览器就能看到效果，
-不需要等编译。整个前端 307 KB，`index.html` 只有 3.9 KB。
+不需要等编译。整个前端 225 KB，`index.html` 只有 3.5 KB。
 
 代价是不使用 ES Module —— 因为四个游戏类共享十余个可变全局状态，强转模块化等于重写一遍。
 这里选择了「可读性够用 + 零风险」，用传统 `<script>` 按序加载。
@@ -410,7 +410,7 @@ if (seq !== room.seq + 1) {                 // ③ 序号必须连续（防重�
 ### 直接运行
 
 ```bash
-npm install --production
+npm ci --omit=dev
 PORT=8080 node server.js
 ```
 

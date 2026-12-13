@@ -12,8 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "electron": "electron .",
-    "build": "electron-builder --win",
-    "build:portable": "electron-builder --win portable"
+    "build": "electron-builder --win --publish never",
+    "build:portable": "electron-builder --win portable --publish never"
   },
   "repository": {
     "type": "git",

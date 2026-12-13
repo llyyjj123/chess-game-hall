@@ -38,7 +38,8 @@ module.exports = [
     // 本地临时脚本（.gitignore 里，不入库）不参与 lint
     ignores: [
       'node_modules/**', 'dist/**', 'out/**', 'docs/**',
-      'create-deploy-doc.js', 'create-doc.js', 'test.js', '_*.js', '_*.html', '_*.css',
+      'create-deploy-doc.js', 'create-resume-doc.js', 'create-doc.js',
+      'test.js', '_*.js', '_*.html', '_*.css',
     ],
   },
   js.configs.recommended,
