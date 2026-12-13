@@ -97,6 +97,8 @@ class MultiplayerManager {
     this.socket.on('game-start', (p) => {
       this.oppSide = p.opponentSide;
       this.applyClock(p);
+      // 房主在等待期间可能已经跟本地 AI 走过几手，开局必须重置
+      if (activeGame) activeGame.newGame();
       if (activeGame) {
         activeGame.multiplayer = true;
         activeGame.mySide = this.mySide;
@@ -273,6 +275,9 @@ class MultiplayerManager {
     this.gameType = gameType;
     this.socket.emit('create-room', { gameType, playerId: getPlayerId() }, (res) => {
       if (!res || res.error) { alert((res && res.error) || '创建失败'); return; }
+      // 建房前必须清空本地棋盘：等待对手期间本地还能落子（会触发本地 AI），
+      // 若带着残局开局，第一次 hash-check 就会判「局面不一致」终止对局
+      if (activeGame) activeGame.newGame();
       this.roomId = res.roomId;
       this.mySide = res.side;
       this.oppSide = null;
@@ -291,6 +296,7 @@ class MultiplayerManager {
       // 对手方由服务端下发，不再在客户端手写映射（原先对五子棋/围棋是错的）
       this.oppSide = res.opponentSide;
       this.applyClock(res);
+      if (activeGame) activeGame.newGame();   // 加入房间同样要清空本地残局
       if (activeGame) {
         activeGame.multiplayer = true;
         activeGame.mySide = this.mySide;

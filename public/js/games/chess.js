@@ -296,7 +296,7 @@ class ChessGame {
     nb[move.fromRow][move.fromCol] = null;
     if (move.promotion) {
       const promoMap = { Q: IC_QUEEN, R: IC_ROOK, B: IC_BISHOP, N: IC_KNIGHT };
-      nb[move.toRow][move.toCol].type = promoMap[move.promotion];
+      nb[move.toRow][move.toCol].type = promoMap[move.promotion] || IC_QUEEN;   // 未知值兜底为后
     } else if (piece.type === IC_PAWN) {
       const promoRow = piece.side === IC_BLACK ? 7 : 0;
       if (move.toRow === promoRow) nb[move.toRow][move.toCol].type = IC_QUEEN;
@@ -317,7 +317,11 @@ class ChessGame {
     for(const m of raw){
       const sim=this._cloneBoard(b);
       sim[m.toRow][m.toCol]=sim[m.fromRow][m.fromCol];sim[m.fromRow][m.fromCol]=null;
+      // 吃过路兵必须把被吃的兵也提掉，否则横向闪将判不出来（原实现漏了这步）
+      if(m.enPassant)sim[m.fromRow][m.toCol]=null;
       if(m.castle){
+        // 王被将军时不能易位（原实现只校验落点与途经格，漏了「走之前是否已被将」）
+        if(this._isInCheck(b,piece.side))continue;
         // Move rook for castling simulation
         const rkRow=m.toRow;
         if(m.castle==='K'){sim[rkRow][5]=sim[rkRow][7];sim[rkRow][7]=null;}
@@ -733,8 +737,16 @@ class ChessGame {
       m.toRow === data.toRow && m.toCol === data.toCol
     );
     if (!match) { console.warn('[IC] Invalid opponent move', data); return; }
-    if (data.promotion) match.promotion = data.promotion;
     const piece = this.board[match.fromRow][match.fromCol];
+    // 升变字段必须校验：只有「兵走到升变线」且值在白名单内才接受。
+    // 原实现直接采信 —— 任意着法都能改落点棋子类型（可作弊），
+    // 非法值还会让 promoMap[...] 为 undefined → 棋盘被污染 → render 每帧抛错、棋盘永久花屏。
+    if (data.promotion && piece && piece.type === IC_PAWN) {
+      const promoRow = piece.side === IC_BLACK ? 7 : 0;
+      if (match.toRow === promoRow && ['Q', 'R', 'B', 'N'].includes(data.promotion)) {
+        match.promotion = data.promotion;
+      }
+    }
     const notation = this._notation(match, this.board);
     const { boardBefore, captured, oldCastling, oldEnPassant } = this._applyMove(match, piece);
     if (captured) {
@@ -757,6 +769,7 @@ class ChessGame {
 
   newGame() {
     clearMoveLog();   // 切难度 / 重赛 / 离开房间都会走到这里，棋谱必须一起清
+    this._closePromotionDialog();
     this._reviewLive = null;   // 复盘状态必须一并清掉，否则 _reviewLive 还指着旧局面
     this._reviewPly = null;
     this.board = this._createBoard();
@@ -776,6 +789,7 @@ class ChessGame {
 
   undo() {
     if (this.gameOver || this.aiThinking || this.moveHistory.length === 0) return 0;
+    this._closePromotionDialog();
     if (this.reviewing) this.exitReview();   // 复盘中悔棋会污染实时棋盘
     const steps = this.currentTurn === IC_WHITE ? Math.min(2, this.moveHistory.length) : 1;
     for (let i = 0; i < steps; i++) {
@@ -973,11 +987,10 @@ class ChessGame {
   // 胜方（'white' / 'black' / null），供再来一局时服务端判定谁先手
   getWinnerSide() { return this.gameOver ? (this.winnerSide || null) : null; }
   // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上
-  cleanup() {
-    this._aiToken = (this._aiToken || 0) + 1;
-    AIEngine.cancel();
-    this.aiThinking = false;
-    // 升变对话框若还开着：解绑 keydown 并关掉，否则监听器泄漏、切回来后按键仍会触发
+  // 关闭升变对话框并解绑 keydown。
+  // cleanup / newGame / undo 都必须走这里：对话框还开着时按 N/U，
+  // 快捷键会先开新局、再用旧局面捕获的 move/piece 落子，直接破坏棋盘。
+  _closePromotionDialog() {
     if (this._promoKeyHandler) {
       document.removeEventListener('keydown', this._promoKeyHandler);
       this._promoKeyHandler = null;
@@ -987,6 +1000,13 @@ class ChessGame {
     const ov = document.getElementById('overlay');
     if (dlg) dlg.style.display = 'none';
     if (ov) ov.style.display = 'none';
+  }
+
+  cleanup() {
+    this._aiToken = (this._aiToken || 0) + 1;
+    AIEngine.cancel();
+    this.aiThinking = false;
+    this._closePromotionDialog();
   }
 }
 

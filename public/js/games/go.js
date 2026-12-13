@@ -596,6 +596,10 @@ class GoGame {
     if (this._isSuicide(data.row, data.col, oppNum)) return;   // 与 handleClick 的校验保持一致
     this.currentPlayer = oppNum;
     this._placeStone(data.row, data.col);
+    // 必须把回合交还己方（与 applyOpponentPass 一致）。
+    // 原实现落完子就结束，currentPlayer 停在对手颜色上，
+    // handleClick 的 `currentPlayer !== 我方` 永远成立 → 联机围棋对手走第一手后直接死锁。
+    this.currentPlayer = this.mySide === 'black' ? 1 : 2;
     this.render();
     updateUI();
   }

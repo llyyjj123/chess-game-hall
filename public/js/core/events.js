@@ -56,6 +56,9 @@ document.addEventListener('keydown', (e) => {
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // 升变对话框打开时不能触发快捷键：n 会同时命中对话框的按键映射，
+  // 先开新局、再用旧局面捕获的 move/piece 落子，直接破坏棋盘。
+  if (activeGame && activeGame.promotionPending) return;
   if (e.key === 'n' || e.key === 'N') document.getElementById('btnNewGame').click();
   if (e.key === 'u' || e.key === 'U') document.getElementById('btnUndo').click();
   if (e.key === 'Escape' && activeGame && activeGame.clearSelection) activeGame.clearSelection();

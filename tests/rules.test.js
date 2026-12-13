@@ -20,6 +20,7 @@ const CC_ROOK = 4;
 const CC_CANNON = 5;
 const CC_PAWN = 6;
 const IC_PAWN = 0;
+const IC_KNIGHT = 1;
 const IC_ROOK = 3;
 const IC_QUEEN = 4;
 const IC_KING = 5;
@@ -197,6 +198,56 @@ test('国象：逼和判平局且无胜方', () => {
   assert.match(ic.gameResult, /逼和/);
 });
 
+test('国象：被将军时不能易位（回归）', () => {
+  ic.init();
+  clearBoard(ic, 8, 8);
+  ic.board[7][4] = { type: IC_KING, side: IC_WHITE }; // 白王 e1
+  ic.board[7][7] = { type: IC_ROOK, side: IC_WHITE }; // 白车 h1
+  ic.board[0][4] = { type: IC_ROOK, side: IC_BLACK }; // 黑车 e8 → e 线将军
+  ic.castlingRights = { wK: true, wQ: false, bK: false, bQ: false };
+
+  assert.equal(ic._isInCheck(ic.board, IC_WHITE), true, '白王应处于被将军状态');
+  const moves = ic._getLegalMoves(ic.board, 7, 4, ic.castlingRights, null);
+  assert.ok(!moves.some((m) => m.castle), '被将军时不应提供易位');
+});
+
+test('国象：吃过路兵必须提掉被吃的兵再判将军（回归）', () => {
+  ic.init();
+  clearBoard(ic, 8, 8);
+  ic.board[3][0] = { type: IC_KING, side: IC_WHITE }; // 白王 a5
+  ic.board[3][3] = { type: IC_PAWN, side: IC_WHITE }; // 白兵 d5
+  ic.board[3][4] = { type: IC_PAWN, side: IC_BLACK }; // 黑兵 e5（刚 e7-e5）
+  ic.board[3][7] = { type: IC_ROOK, side: IC_BLACK }; // 黑车 h5
+  ic.board[0][7] = { type: IC_KING, side: IC_BLACK };
+  ic.enPassantTarget = { row: 2, col: 4 };
+
+  const moves = ic._getLegalMoves(ic.board, 3, 3, ic.castlingRights, ic.enPassantTarget);
+  // 吃过路兵后 e5 的黑兵被提掉，h5 的车沿第 3 行直取 a5 白王 → 属于自杀着法
+  assert.ok(!moves.some((m) => m.enPassant), '横向闪将没判出来就会误判为合法');
+});
+
+test('国象：联机升变字段必须校验（回归）', () => {
+  // 非法升变值：应被忽略，落点兜底为后（而不是 undefined 把棋盘污染成 render 崩溃）
+  ic.init();
+  clearBoard(ic, 8, 8);
+  ic.board[6][0] = { type: IC_PAWN, side: IC_BLACK };
+  ic.board[0][7] = { type: IC_KING, side: IC_BLACK };
+  ic.board[7][7] = { type: IC_KING, side: IC_WHITE };
+  ic.currentTurn = IC_BLACK;
+  ic.applyOpponentMove({ fromRow: 6, fromCol: 0, toRow: 7, toCol: 0, promotion: 'X' });
+  assert.equal(ic.board[7][0].type, IC_QUEEN, '非法值应被忽略并兜底为后');
+
+  // 非兵着法带 promotion：不应改棋子类型（否则可作弊）
+  ic.init();
+  clearBoard(ic, 8, 8);
+  ic.board[0][1] = { type: IC_KNIGHT, side: IC_BLACK };
+  ic.board[0][7] = { type: IC_KING, side: IC_BLACK };
+  ic.board[7][7] = { type: IC_KING, side: IC_WHITE };
+  ic.currentTurn = IC_BLACK;
+  ic.applyOpponentMove({ fromRow: 0, fromCol: 1, toRow: 2, toCol: 2, promotion: 'Q' });
+  assert.equal(ic.board[2][2].type, IC_KNIGHT, '马的着法不应被升变');
+});
+
 /* ───────────────────────── 五子棋 ───────────────────────── */
 
 test('五子棋：横线连五判定', () => {
@@ -309,4 +360,14 @@ test('围棋：悔棋还原被提的子与提子数（回归）', () => {
   assert.equal(go.board[1][2], 0, '黑子应被撤销');
   assert.equal(go.blackPrisoners, 0, '提子数应还原');
   assert.equal(go.koPoint, null, '劫点应还原');
+});
+
+test('围棋：联机对手落子后必须把回合交还己方（回归）', () => {
+  go.init();
+  go.multiplayer = true;
+  go.mySide = 'black';
+  go.opponentSide = 'white';
+  go.applyOpponentMove({ row: 4, col: 4 });
+  assert.equal(go.board[4][4], 2, '应落下对手的白子');
+  assert.equal(go.currentPlayer, 1, '回合必须交还己方（黑），否则 handleClick 永远 return');
 });
