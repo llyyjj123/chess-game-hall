@@ -102,7 +102,16 @@ function updateUI() {
   if (!activeGame) return;
   let dotClass = activeGame.statusDotClass || 'red';
   if (activeGame.multiplayer) {
-    const isMyTurn = activeGame.currentPlayer === (activeGame.mySide === 'black' ? 1 : 2);
+    // 四个棋种的行棋方表示不同：五子棋/围棋用 currentPlayer(1/2)，
+    // 象棋/国象用 currentTurn(0/1) —— 原实现只认 currentPlayer，
+    // 导致象棋/国象联机时状态点恒为白色。
+    let isMyTurn;
+    if (activeGame.currentPlayer !== undefined) {
+      isMyTurn = activeGame.currentPlayer === (activeGame.mySide === 'black' ? 1 : 2);
+    } else {
+      const myIdx = (activeGame.mySide === 'red' || activeGame.mySide === 'white') ? 0 : 1;
+      isMyTurn = activeGame.currentTurn === myIdx;
+    }
     dotClass = isMyTurn ? 'red' : 'white';
   } else if (activeGame.currentPlayer !== undefined) {
     dotClass = activeGame.currentPlayer === 1 ? 'red' : 'white';

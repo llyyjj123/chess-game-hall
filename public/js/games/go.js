@@ -12,7 +12,6 @@ class GoGame {
   constructor(canvas, ctx) {
     this.canvas = canvas; this.ctx = ctx;
     this.statusDotClass = 'white';
-    this.undoLogCount = 1;
   }
 
   init() {
@@ -132,6 +131,11 @@ class GoGame {
 
   _placeStone(r, c) {
     const boardBefore = this.board.map(row => row.slice());
+    // 记录落子前的完整状态，悔棋时直接还原
+    const koBefore = this.koPoint ? { ...this.koPoint } : null;
+    const blackBefore = this.blackPrisoners;
+    const whiteBefore = this.whitePrisoners;
+    const passBefore = this.passCount;
     const sim = this.board.map(row => [...row]);
     sim[r][c] = this.currentPlayer;
     const opp = 3 - this.currentPlayer;
@@ -147,34 +151,20 @@ class GoGame {
       }
     }
 
-    // Set ko point if single capture
+    // 简单劫：提且仅提一子，且提子方这一块落子后只剩一口气（就是被提掉的那一点），
+    // 对方不能立刻回提 —— 否则局面立刻回到上一手之前。
+    // 原实现只要提一子就把被提点设为劫点，没校验提子方自身气数，会误禁合法着法。
     this.koPoint = null;
     if (captures === 1) {
-      // Check if the placed stone has only one liberty and captures 1 stone
-      // Simplified ko: if this was a single-stone capture, that point is ko
-      this.koPoint = { row: r, col: c };
-    }
-
-    // Actually this simplified ko is wrong. Let me do it properly:
-    // After a capture, the capturing stone's point can be ko if the capturing move
-    // was a single stone capturing a single stone.
-    // Simpler approach: just set ko to the last captured stone's position
-    if (captures === 1) {
-      // Find the single captured stone
+      let capR = -1, capC = -1;
       for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
         const nr = r + dr, nc = c + dc;
-        if (nr >= 0 && nr < this.boardSize && nc >= 0 && nc < this.boardSize) {
-          if (sim[nr][nc] === 0) {
-            const origPop = this.board[nr][nc];
-            if (origPop === opp) {
-              // This was the captured stone's position
-              // Check if placing here would be ko (can't immediately recapture)
-              // Simple ko: the ko point is where we just captured
-              this.koPoint = { row: nr, col: nc };
-              break;
-            }
-          }
-        }
+        if (nr < 0 || nr >= this.boardSize || nc < 0 || nc >= this.boardSize) continue;
+        // sim 里已清空、而落子前的 board 里是对方子 → 这就是被提掉的那一子
+        if (sim[nr][nc] === 0 && this.board[nr][nc] === opp) { capR = nr; capC = nc; break; }
+      }
+      if (capR >= 0 && this._countLiberties(sim, r, c, this.currentPlayer) === 1) {
+        this.koPoint = { row: capR, col: capC };
       }
     }
 
@@ -184,7 +174,15 @@ class GoGame {
     this._updatePrisonerDisplay();
 
     this.lastMove = { row: r, col: c };
-    this.moveHistory.push({ row: r, col: c, player: this.currentPlayer, boardBefore, koPoint: this.koPoint ? {...this.koPoint} : null });
+    // 历史里存「落子前」的完整状态：悔棋直接还原。
+    // 原实现只把落子点清零，被提的子、提子数、passCount、劫点全部丢失。
+    this.moveHistory.push({
+      row: r, col: c, player: this.currentPlayer, boardBefore,
+      koPointBefore: koBefore,
+      blackPrisonersBefore: blackBefore,
+      whitePrisonersBefore: whiteBefore,
+      passCountBefore: passBefore,
+    });
     this.passCount = 0;
 
     currentRenderFn = () => this.render();
@@ -547,6 +545,7 @@ class GoGame {
   }
 
   newGame() {
+    clearMoveLog();   // 切难度 / 换棋盘尺寸 / 重赛 / 离开房间都会走到这里，棋谱必须一起清
     const bs = this.boardSize;
     this.board = Array.from({length: bs}, () => Array(bs).fill(0));
     this.currentPlayer = 1; this.moveHistory = []; this.koPoint = null;
@@ -565,18 +564,25 @@ class GoGame {
   }
 
   undo() {
-    if (this.gameOver || this.aiThinking || this.moveHistory.length < 2) return;
+    if (this.gameOver || this.aiThinking || this.moveHistory.length < 2) return 0;
+    if (this.reviewing) this.exitReview();   // 复盘中悔棋会污染实时棋盘
     for (let i = 0; i < 2; i++) {
       const entry = this.moveHistory.pop();
-      this.board[entry.row][entry.col] = 0;
-      this.koPoint = entry.koPoint;
+      // 还原落子前的完整局面：棋盘、被提的子、提子数、劫点、passCount 一起还原
+      this.board = entry.boardBefore;
+      this.koPoint = entry.koPointBefore;
+      this.blackPrisoners = entry.blackPrisonersBefore;
+      this.whitePrisoners = entry.whitePrisonersBefore;
+      this.passCount = entry.passCountBefore;
     }
     this.lastMove = this.moveHistory.length > 0
       ? { row: this.moveHistory[this.moveHistory.length - 1].row, col: this.moveHistory[this.moveHistory.length - 1].col }
       : null;
     this.currentPlayer = this.humanColor;
+    this._updatePrisonerDisplay();
     updateUI();
     this.render();
+    return 2;
   }
 
   applyOpponentMove(data) {

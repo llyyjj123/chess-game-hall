@@ -36,7 +36,6 @@ class ChineseChessGame {
   constructor(canvas, ctx) {
     this.canvas = canvas; this.ctx = ctx;
     this.statusDotClass = 'red';
-    this.undoLogCount = 2;
   }
 
   init() {
@@ -640,6 +639,7 @@ class ChineseChessGame {
   clearSelection() { this.selectedPiece = null; this.validMoves = []; this.render(); updateUI(); }
 
   newGame() {
+    clearMoveLog();   // 切难度 / 重赛 / 离开房间都会走到这里，棋谱必须一起清
     this.board = this._createBoard();
     this.currentTurn = RED; this.selectedPiece = null; this.validMoves = [];
     this.moveHistory = []; this._posKeys = []; this.capturedByRed = []; this.capturedByBlack = [];
@@ -655,19 +655,23 @@ class ChineseChessGame {
   }
 
   undo() {
-    if (this.gameOver || this.aiThinking) return;
-    if (this.moveHistory.length === 0) return;
+    if (this.gameOver || this.aiThinking) return 0;
+    if (this.moveHistory.length === 0) return 0;
+    if (this.reviewing) this.exitReview();   // 复盘中悔棋会污染实时棋盘
     const steps = this.currentTurn === RED ? Math.min(2, this.moveHistory.length) : 1;
     for (let i = 0; i < steps; i++) {
       const e = this.moveHistory.pop();
       this.board = e.boardBefore;
       if (e.captured) { (e.captured.side === RED ? this.capturedByBlack : this.capturedByRed).pop(); }
     }
+    // 局面指纹与着法历史一一对应，必须一起回滚 —— 否则会误判长将 / 三次重复
+    if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length);
     this.lastMove = this.moveHistory.length > 0 ? this.moveHistory[this.moveHistory.length - 1].move : null;
     this.currentTurn = this.moveHistory.length % 2 === 0 ? RED : BLACK;
     this.clearSelection();
     updateUI();
     this.render();
+    return steps;
   }
 
   render() {

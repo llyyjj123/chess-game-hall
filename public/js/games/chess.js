@@ -29,7 +29,6 @@ class ChessGame {
   constructor(canvas, ctx) {
     this.canvas = canvas; this.ctx = ctx;
     this.statusDotClass = 'white';
-    this.undoLogCount = 2;
   }
 
   init() {
@@ -609,33 +608,36 @@ class ChessGame {
     const options = document.getElementById('promoOptions');
     const typeNames = ['Q', 'R', 'B', 'N'];
 
-    options.innerHTML = [IC_QUEEN, IC_ROOK, IC_BISHOP, IC_KNIGHT].map((t, i) => {
+    options.innerHTML = [IC_QUEEN, IC_ROOK, IC_BISHOP, IC_KNIGHT].map((t) => {
       return `<button class="promo-btn">${this._getPieceChar(t, side)}</button>`;
     }).join('');
+
+    // 关闭时必须解绑 keydown —— 原实现只在按键分支里 removeEventListener，
+    // 点按钮时监听器一直留着，之后按 q/r/b/n 会重复触发回调（升变两次 / 报错）。
+    const close = (type) => {
+      if (this._promoKeyHandler) {
+        document.removeEventListener('keydown', this._promoKeyHandler);
+        this._promoKeyHandler = null;
+      }
+      overlay.style.display = 'none';
+      dialog.style.display = 'none';
+      callback(type);
+    };
+
+    this._promoKeyHandler = (e) => {
+      const keyMap = { q: 0, r: 1, b: 2, n: 3 };
+      const idx = keyMap[(e.key || '').toLowerCase()];
+      if (idx !== undefined) close(typeNames[idx]);
+    };
+    document.addEventListener('keydown', this._promoKeyHandler);
 
     overlay.style.display = 'block';
     dialog.style.display = 'block';
 
     const btns = options.querySelectorAll('.promo-btn');
     btns.forEach((btn, i) => {
-      btn.onclick = () => {
-        overlay.style.display = 'none';
-        dialog.style.display = 'none';
-        callback(typeNames[i]);
-      };
+      btn.onclick = () => close(typeNames[i]);
     });
-
-    const keyHandler = (e) => {
-      const keyMap = { q: 0, r: 1, b: 2, n: 3 };
-      const idx = keyMap[e.key.toLowerCase()];
-      if (idx !== undefined) {
-        document.removeEventListener('keydown', keyHandler);
-        overlay.style.display = 'none';
-        dialog.style.display = 'none';
-        callback(typeNames[idx]);
-      }
-    };
-    document.addEventListener('keydown', keyHandler);
   }
 
   _doAIMoveDirect(move) {
@@ -773,6 +775,7 @@ class ChessGame {
   }
 
   newGame() {
+    clearMoveLog();   // 切难度 / 重赛 / 离开房间都会走到这里，棋谱必须一起清
     this.board = this._createBoard();
     this.currentTurn = IC_WHITE; this.selectedPiece = null; this.validMoves = [];
     this.moveHistory = []; this.capturedByWhite = []; this.capturedByBlack = [];
@@ -789,7 +792,8 @@ class ChessGame {
   }
 
   undo() {
-    if (this.gameOver || this.aiThinking || this.moveHistory.length === 0) return;
+    if (this.gameOver || this.aiThinking || this.moveHistory.length === 0) return 0;
+    if (this.reviewing) this.exitReview();   // 复盘中悔棋会污染实时棋盘
     const steps = this.currentTurn === IC_WHITE ? Math.min(2, this.moveHistory.length) : 1;
     for (let i = 0; i < steps; i++) {
       const e = this.moveHistory.pop();
@@ -803,6 +807,7 @@ class ChessGame {
     this.clearSelection();
     updateUI();
     this.render();
+    return steps;
   }
 
   // ── RENDERING ──
@@ -994,6 +999,16 @@ class ChessGame {
     this._aiToken = (this._aiToken || 0) + 1;
     AIEngine.cancel();
     this.aiThinking = false;
+    // 升变对话框若还开着：解绑 keydown 并关掉，否则监听器泄漏、切回来后按键仍会触发
+    if (this._promoKeyHandler) {
+      document.removeEventListener('keydown', this._promoKeyHandler);
+      this._promoKeyHandler = null;
+    }
+    this.promotionPending = null;
+    const dlg = document.getElementById('promotionDialog');
+    const ov = document.getElementById('overlay');
+    if (dlg) dlg.style.display = 'none';
+    if (ov) ov.style.display = 'none';
   }
 }
 

@@ -32,11 +32,11 @@ document.getElementById('btnNewGame').addEventListener('click', () => {
 
 document.getElementById('btnUndo').addEventListener('click', () => {
   if (!activeGame || hasActiveAnimations() || activeGame.multiplayer) return;
-  if (activeGame.undo) activeGame.undo();
-  // Remove last moves from log
+  // undo() 返回实际撤销的步数（象棋/国象按回合可能是 1 或 2 步）。
+  // 原实现固定按 undoLogCount 移除棋谱，会与实际撤销步数不一致。
+  const undone = activeGame.undo ? (activeGame.undo() || 0) : 0;
   const log = document.getElementById('moveLog');
-  const numToRemove = activeGame.undoLogCount || 1;
-  for (let i = 0; i < numToRemove; i++) {
+  for (let i = 0; i < undone; i++) {
     if (log.lastChild) log.removeChild(log.lastChild);
   }
 });
@@ -51,6 +51,11 @@ document.getElementById('gameTabs').addEventListener('click', (e) => {
 
 // Keyboard shortcuts
 document.addEventListener('keydown', (e) => {
+  // 在输入框里打字时不能触发快捷键（房间号里输入 n/u 会误开新局 / 悔棋），
+  // 也不能劫持带修饰键的浏览器快捷键（Ctrl+N / Ctrl+U 等）。
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'n' || e.key === 'N') document.getElementById('btnNewGame').click();
   if (e.key === 'u' || e.key === 'U') document.getElementById('btnUndo').click();
   if (e.key === 'Escape' && activeGame && activeGame.clearSelection) activeGame.clearSelection();

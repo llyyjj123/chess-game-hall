@@ -15,7 +15,6 @@ class GomokuGame {
   constructor(canvas, ctx) {
     this.canvas = canvas; this.ctx = ctx;
     this.statusDotClass = 'white';
-    this.undoLogCount = 1;
   }
 
   init() {
@@ -470,6 +469,7 @@ class GomokuGame {
   }
 
   newGame() {
+    clearMoveLog();   // 切难度 / 重赛 / 离开房间都会走到这里，棋谱必须一起清
     this.board = Array.from({length: this.gkSize}, () => Array(this.gkSize).fill(0));
     this.currentPlayer = 1; this.moveHistory = []; this.gameOver = false; this.gameResult = '';
     this.aiThinking = false; this.lastMove = null; this.winningCells = []; this.statusDotClass = 'white';
@@ -483,7 +483,8 @@ class GomokuGame {
   }
 
   undo() {
-    if (this.gameOver || this.aiThinking || this.moveHistory.length < 2) return;
+    if (this.gameOver || this.aiThinking || this.moveHistory.length < 2) return 0;
+    if (this.reviewing) this.exitReview();   // 复盘中悔棋会污染实时棋盘
     // Undo AI move + player move
     for (let i = 0; i < 2; i++) {
       const entry = this.moveHistory.pop();
@@ -495,6 +496,7 @@ class GomokuGame {
     this.currentPlayer = this.humanColor;
     updateUI();
     this.render();
+    return 2;
   }
 
   render() {

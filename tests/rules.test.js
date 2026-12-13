@@ -101,6 +101,32 @@ test('象棋：认输后胜方为对方', () => {
   assert.equal(cc.getWinnerSide(), 'black'); // 单机时电脑执黑
 });
 
+test('象棋：悔棋回滚局面指纹并返回实际撤销步数（回归）', () => {
+  cc.init();
+  // 手工走两手（直接驱动规则层，避开异步 AI）
+  const before1 = cc._cloneBoard(cc.board);
+  const m1 = cc._allLegalMoves(cc.board, RED)[0];
+  const r1 = cc._makeMove(cc.board, m1);
+  cc.board = r1.board;
+  cc.moveHistory.push({ move: m1, captured: r1.captured, boardBefore: before1 });
+  cc.currentTurn = BLACK;
+  cc._checkGameEnd(RED); // 记录第 1 个局面指纹
+
+  const before2 = cc._cloneBoard(cc.board);
+  const m2 = cc._allLegalMoves(cc.board, BLACK)[0];
+  const r2 = cc._makeMove(cc.board, m2);
+  cc.board = r2.board;
+  cc.moveHistory.push({ move: m2, captured: r2.captured, boardBefore: before2 });
+  cc.currentTurn = RED;
+  cc._checkGameEnd(BLACK); // 记录第 2 个局面指纹
+
+  assert.equal(cc._posKeys.length, 2);
+  const undone = cc.undo(); // 轮到红 → 一次撤 2 步
+  assert.equal(undone, 2, '应返回实际撤销步数');
+  assert.equal(cc.moveHistory.length, 0);
+  assert.equal(cc._posKeys.length, 0, '指纹必须与历史一起回滚，否则会误判长将 / 三次重复');
+});
+
 /* ───────────────────────── 国际象棋 ───────────────────────── */
 
 test('国象：王翼易位会移动车并失效易位权', () => {
@@ -238,4 +264,49 @@ test('围棋：终局点目（空盘白贴 6.5 目）', () => {
   go._endGame();
   assert.equal(go.gameOver, true);
   assert.equal(go.getWinnerSide(), 'white');
+});
+
+/* 劫争：标准简单劫 —— 提且仅提一子，且提子方落子后只剩一口气 */
+
+// 摆一个标准劫：黑 (0,1)(2,1)(1,0) 围住白 (1,1) 的三面，
+// 白 (0,2)(2,2)(1,3) 封住黑落子点 (1,2) 的其余三面
+function setupKo(leaveEscape) {
+  go.init();
+  go.board[0][1] = 1;
+  go.board[2][1] = 1;
+  go.board[1][0] = 1;
+  go.board[1][1] = 2; // 待提的白子，唯一气在 (1,2)
+  go.board[0][2] = 2;
+  go.board[2][2] = 2;
+  if (!leaveEscape) go.board[1][3] = 2;
+  go.currentPlayer = 1;
+}
+
+test('围棋：简单劫成立时设劫点', () => {
+  setupKo(false);
+  go._placeStone(1, 2);
+  assert.equal(go.board[1][1], 0, '白子应被提掉');
+  assert.deepEqual(go.koPoint, { row: 1, col: 1 }, '提子方仅剩一气 → 应设为劫点');
+});
+
+test('围棋：提子方还有其它气时不设劫点（回归）', () => {
+  setupKo(true); // (1,3) 留空 → 黑子提子后有两口气
+  go._placeStone(1, 2);
+  assert.equal(go.board[1][1], 0, '白子应被提掉');
+  assert.equal(go.koPoint, null, '不构成劫，不应禁着');
+});
+
+test('围棋：悔棋还原被提的子与提子数（回归）', () => {
+  setupKo(false);
+  go._placeStone(1, 2); // 黑提一子
+  assert.equal(go.blackPrisoners, 1);
+
+  go.currentPlayer = 2;
+  go._placeStone(8, 8); // 模拟 AI 的一手，凑够两步才能悔棋
+
+  go.undo();
+  assert.equal(go.board[1][1], 2, '被提的白子应还原');
+  assert.equal(go.board[1][2], 0, '黑子应被撤销');
+  assert.equal(go.blackPrisoners, 0, '提子数应还原');
+  assert.equal(go.koPoint, null, '劫点应还原');
 });

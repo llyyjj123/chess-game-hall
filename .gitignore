@@ -10,6 +10,9 @@ test.js
 dist/
 out/
 
+# Trae 工具产物（HTML 分享打包）
+.trae-html-share-packages/
+
 # ── 以下为 2026-10 改造时补充的防御性规则 ──
 
 # 部署备份包
