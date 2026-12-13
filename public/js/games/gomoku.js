@@ -30,6 +30,7 @@ class GomokuGame {
     this.aiThinking = false;
     this.lastMove = null;
     this.winningCells = [];
+    this.winnerSide = null;
     this.multiplayer = false;
     this.mySide = null;
     this.opponentSide = null;
@@ -145,8 +146,12 @@ class GomokuGame {
       if (count >= 5) {
         this.gameOver = true;
         this.winningCells = cells;
-        this.gameResult = player === this.humanColor ? '你赢了！五子连珠！' : 'AI获胜！五子连珠！';
-        if (player === this.humanColor) this.statusDotClass = 'red';
+        this.winnerSide = player === 1 ? 'black' : 'white';
+        // 联机时按「我方 / 对手」表述；单机时按「你 / AI」。
+        // 原实现一律按 humanColor（恒为黑）判断，联机时白方视角会显示反。
+        const iWon = this.multiplayer ? (this.winnerSide === this.mySide) : (player === this.humanColor);
+        this.gameResult = iWon ? '你赢了！五子连珠！' : (this.multiplayer ? '对手获胜！五子连珠！' : 'AI获胜！五子连珠！');
+        if (iWon) this.statusDotClass = 'red';
         else this.statusDotClass = 'black';
         return;
       }
@@ -452,6 +457,7 @@ class GomokuGame {
     this.board = Array.from({length: this.gkSize}, () => Array(this.gkSize).fill(0));
     this.currentPlayer = 1; this.moveHistory = []; this.gameOver = false; this.gameResult = '';
     this.aiThinking = false; this.lastMove = null; this.winningCells = []; this.statusDotClass = 'white';
+    this.winnerSide = null;
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     currentRenderFn = () => this.render();
     this.render();
@@ -577,6 +583,7 @@ class GomokuGame {
   resign() {
     if (this.gameOver) return;
     this.gameOver = true;
+    this.winnerSide = this.multiplayer ? this.opponentSide : 'white';   // 单机时电脑执白
     this.gameResult = this.multiplayer ? '你认输了' : '你认输了 · 电脑获胜';
     this.statusDotClass = 'none';
     Sound.lose();
@@ -619,11 +626,11 @@ class GomokuGame {
   }
   getHintText() { return '点击交叉点落子 · 黑先 · 五子连珠胜'; }
   getCapturedHTML() { return ''; }
+  // 胜方（'black' / 'white' / null）。原先靠解析 gameResult 文案推断，
+  // 而文案在联机时对白方是反的，推断出的胜方自然也是错的。
   getWinnerSide() {
     if (!this.gameOver) return null;
-    if (this.gameResult.includes('你赢')) return this.mySide;
-    if (this.gameResult.includes('AI获胜') || this.gameResult.includes('对手')) return this.mySide === 'black' ? 'white' : 'black';
-    return null;
+    return this.winnerSide || null;
   }
   cleanup() {}
 }

@@ -53,6 +53,7 @@ class ChineseChessGame {
     this.difficulty = loadDifficulty('chinese-chess', 1);
     this.aiThinking = false;
     this.lastMove = null;
+    this.winnerSide = null;
     this.multiplayer = false;
     this.mySide = null;
     this.opponentSide = null;
@@ -498,6 +499,7 @@ class ChineseChessGame {
         const allMoves = this._allLegalMoves(this.board, BLACK);
         if (allMoves.length === 0) {
           this.gameOver = true;
+          this.winnerSide = 'red';
           this.gameResult = this._isInCheck(this.board, BLACK) ? '红方获胜！将死！' : '红方获胜！困毙黑方';
         }
         updateUI();
@@ -514,6 +516,7 @@ class ChineseChessGame {
     const noMoves = this._allLegalMoves(this.board, next).length === 0;
     if (noMoves) {
       this.gameOver = true;
+      this.winnerSide = justMoved === RED ? 'red' : 'black';
       this.gameResult = justMoved === RED ? '红方获胜！将死！' : '黑方获胜！将死！';
       if (!inCheck) this.gameResult = justMoved === RED ? '红方获胜！困毙黑方' : '黑方获胜！困毙红方';
       return;
@@ -526,7 +529,7 @@ class ChineseChessGame {
     }
     // 长将判负 / 三次重复局面判和
     const rep = this._repetitionResult();
-    if (rep) { this.gameOver = true; this.gameResult = rep; }
+    if (rep) { this.gameOver = true; this.gameResult = rep.text; this.winnerSide = rep.winner; }
   }
 
   // 距上次吃子过了多少个半回合
@@ -569,9 +572,11 @@ class ChineseChessGame {
     if (same < 3) return null;
     const checker = 1 - this.currentTurn;
     if (allChecked) {
-      return checker === RED ? '黑方获胜！红方长将判负' : '红方获胜！黑方长将判负';
+      return checker === RED
+        ? { text: '黑方获胜！红方长将判负', winner: 'black' }
+        : { text: '红方获胜！黑方长将判负', winner: 'red' };
     }
-    return '和棋！三次重复局面';
+    return { text: '和棋！三次重复局面', winner: null };
   }
 
   // 音效：终局播胜负音，否则落子/吃子音，被将时追加提示音
@@ -623,6 +628,7 @@ class ChineseChessGame {
     this.currentTurn = RED; this.selectedPiece = null; this.validMoves = [];
     this.moveHistory = []; this._posKeys = []; this.capturedByRed = []; this.capturedByBlack = [];
     this.gameOver = false; this.gameResult = ''; this.aiThinking = false; this.lastMove = null;
+    this.winnerSide = null;
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     this._calcSizes();
     currentRenderFn = () => this.render();
@@ -761,6 +767,7 @@ class ChineseChessGame {
   resign() {
     if (this.gameOver) return;
     this.gameOver = true;
+    this.winnerSide = this.multiplayer ? this.opponentSide : 'black';   // 单机时电脑执黑
     this.gameResult = this.multiplayer ? '你认输了' : '你认输了 · 电脑获胜';
     this.statusDotClass = 'none';
     Sound.lose();
@@ -810,6 +817,8 @@ class ChineseChessGame {
     return this.currentTurn === RED ? '红方走棋' : '黑方走棋';
   }
   getHintText() { return '点击己方棋子选中 · 点击目标位置走棋 · Esc取消'; }
+  // 胜方（'red' / 'black' / null），供再来一局时服务端判定谁先手
+  getWinnerSide() { return this.gameOver ? (this.winnerSide || null) : null; }
   cleanup() {}
 }
 

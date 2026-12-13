@@ -29,6 +29,7 @@ class GoGame {
     this.gameResult = '';
     this.aiThinking = false;
     this.lastMove = null;
+    this.winnerSide = null;
     this.humanColor = 1; // player is black
     this.blackPrisoners = 0; // captured by black (white stones)
     this.whitePrisoners = 0; // captured by white (black stones)
@@ -260,12 +261,15 @@ class GoGame {
     whiteTerritory += 6.5;
 
     if (blackTerritory > whiteTerritory) {
+      this.winnerSide = 'black';
       this.gameResult = `黑胜 ${blackTerritory.toFixed(1)} vs ${whiteTerritory.toFixed(1)}`;
       this.statusDotClass = 'black';
     } else if (whiteTerritory > blackTerritory) {
+      this.winnerSide = 'white';
       this.gameResult = `白胜 ${whiteTerritory.toFixed(1)} vs ${blackTerritory.toFixed(1)}`;
       this.statusDotClass = 'none';
     } else {
+      this.winnerSide = null;
       this.gameResult = '平局！';
     }
     updateUI();
@@ -530,6 +534,7 @@ class GoGame {
     this.currentPlayer = 1; this.moveHistory = []; this.koPoint = null;
     this.passCount = 0; this.gameOver = false; this.gameResult = '';
     this.aiThinking = false; this.lastMove = null;
+    this.winnerSide = null;
     this.blackPrisoners = 0; this.whitePrisoners = 0;
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     this.statusDotClass = 'white';
@@ -699,6 +704,7 @@ class GoGame {
   resign() {
     if (this.gameOver) return;
     this.gameOver = true;
+    this.winnerSide = this.multiplayer ? this.opponentSide : 'white';   // 单机时电脑执白
     this.gameResult = this.multiplayer ? '你认输了' : '你认输了 · 电脑获胜';
     this.statusDotClass = 'none';
     Sound.lose();
@@ -767,6 +773,8 @@ class GoGame {
   }
   getHintText() { return `点击交叉点落子 · 黑先 · 两次停着终局 · 白贴6.5目`; }
   getCapturedHTML() { return ''; }
+  // 胜方（'black' / 'white' / null），供再来一局时服务端判定谁先手
+  getWinnerSide() { return this.gameOver ? (this.winnerSide || null) : null; }
   cleanup() {}
 }
 

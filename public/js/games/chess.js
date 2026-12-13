@@ -45,6 +45,7 @@ class ChessGame {
     this.difficulty = loadDifficulty('chess', 1);
     this.aiThinking = false;
     this.lastMove = null;
+    this.winnerSide = null;
     this.castlingRights = { wK: true, wQ: true, bK: true, bQ: true };
     this.enPassantTarget = null;
     this.promotionPending = null;
@@ -694,7 +695,9 @@ class ChessGame {
         const allMoves = this._allLegalMoves(this.board, IC_BLACK, this.castlingRights, this.enPassantTarget);
         if (allMoves.length === 0) {
           this.gameOver = true;
-          this.gameResult = this._isInCheck(this.board, IC_BLACK) ? '白方获胜！将杀！' : '平局！逼和';
+          const mated = this._isInCheck(this.board, IC_BLACK);
+          this.winnerSide = mated ? 'white' : null;
+          this.gameResult = mated ? '白方获胜！将杀！' : '平局！逼和';
         } else {
           this._doAIMoveDirect(allMoves[Math.floor(Math.random() * allMoves.length)]);
         }
@@ -710,8 +713,10 @@ class ChessGame {
     if (noMoves) {
       this.gameOver = true;
       if (inCheck) {
+        this.winnerSide = justMoved === IC_WHITE ? 'white' : 'black';
         this.gameResult = justMoved === IC_WHITE ? '白方获胜！将杀！' : '黑方获胜！将杀！';
       } else {
+        this.winnerSide = null;
         this.gameResult = '平局！逼和（Stalemate）';
       }
     }
@@ -754,6 +759,7 @@ class ChessGame {
     this.currentTurn = IC_WHITE; this.selectedPiece = null; this.validMoves = [];
     this.moveHistory = []; this.capturedByWhite = []; this.capturedByBlack = [];
     this.gameOver = false; this.gameResult = ''; this.aiThinking = false; this.lastMove = null;
+    this.winnerSide = null;
     this.castlingRights = { wK: true, wQ: true, bK: true, bQ: true };
     this.enPassantTarget = null; this.promotionPending = null;
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
@@ -910,6 +916,7 @@ class ChessGame {
   resign() {
     if (this.gameOver) return;
     this.gameOver = true;
+    this.winnerSide = this.multiplayer ? this.opponentSide : 'black';   // 单机时电脑执黑
     this.gameResult = this.multiplayer ? '你认输了' : '你认输了 · 电脑获胜';
     this.statusDotClass = 'none';
     Sound.lose();
@@ -960,6 +967,8 @@ class ChessGame {
     return this.currentTurn === IC_WHITE ? '白方走棋' : '黑方走棋 (AI)';
   }
   getHintText() { return '点击己方棋子选中 · 点击目标位置走棋 · 兵到底线自动升变'; }
+  // 胜方（'white' / 'black' / null），供再来一局时服务端判定谁先手
+  getWinnerSide() { return this.gameOver ? (this.winnerSide || null) : null; }
   cleanup() {}
 }
 

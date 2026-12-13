@@ -141,6 +141,7 @@ class MultiplayerManager {
     this.socket.on('state-mismatch', () => {
       if (!activeGame) return;
       activeGame.gameOver = true;
+      activeGame.winnerSide = null;
       activeGame.gameResult = '检测到双方局面不一致，对局终止';
       Sound.lose();
       updateUI();
@@ -152,6 +153,7 @@ class MultiplayerManager {
       if (!activeGame) return;
       activeGame.gameOver = true;
       const mySide = this.mySide;
+      activeGame.winnerSide = side === mySide ? this.oppSide : mySide;
       activeGame.gameResult = side === mySide ? '超时判负' : '对手超时，你获胜！';
       if (side === mySide) Sound.lose(); else Sound.win();
       updateUI();
@@ -190,6 +192,7 @@ class MultiplayerManager {
     this.socket.on('opponent-resigned', () => {
       if (!activeGame) return;
       activeGame.gameOver = true;
+      activeGame.winnerSide = this.mySide;
       activeGame.gameResult = '对手认输，你获胜！';
       activeGame.statusDotClass = 'none';
       Sound.win();
@@ -209,6 +212,7 @@ class MultiplayerManager {
     this.socket.on('draw-agreed', () => {
       if (activeGame) {
         activeGame.gameOver = true;
+        activeGame.winnerSide = null;
         activeGame.gameResult = '和棋！双方协议和棋';
         Sound.draw();
         updateUI();
