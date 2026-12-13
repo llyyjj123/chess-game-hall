@@ -48,10 +48,12 @@ class ChessGame {
     this.castlingRights = { wK: true, wQ: true, bK: true, bQ: true };
     this.enPassantTarget = null;
     this.promotionPending = null;
+    this._posKeys = [];
     this.multiplayer = false;
     this.mySide = null;
     this.opponentSide = null;
     this._calcSizes();
+    this._trackPosition();   // 初始局面入表，否则三次重复会晚一手才判
     this.render();
     updateUI();
   }
@@ -755,8 +757,75 @@ class ChessGame {
     updateUI();
   }
 
+  // ── 和棋判定 ──
+  // 子力不足：K vs K、K+B vs K、K+N vs K、K+B vs K+B（象在同色格）
+  _insufficientMaterial() {
+    const pieces = [];
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = this.board[r][c];
+        if (p && p.type !== IC_KING) pieces.push({ type: p.type, side: p.side, sq: (r + c) % 2 });
+      }
+    }
+    if (pieces.length === 0) return true;
+    if (pieces.length === 1) {
+      const t = pieces[0].type;
+      return t === IC_BISHOP || t === IC_KNIGHT;
+    }
+    if (pieces.length === 2) {
+      const [a, b] = pieces;
+      if (a.type === IC_BISHOP && b.type === IC_BISHOP && a.side !== b.side && a.sq === b.sq) return true;
+    }
+    return false;
+  }
+
+  // 局面指纹：行棋方 + 全部棋子 + 易位权 + 吃过路兵目标格
+  _positionKey() {
+    let s = this.currentTurn + '|';
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = this.board[r][c];
+        s += p ? (p.side * 7 + p.type) + ',' : '.';
+      }
+    }
+    const cr = this.castlingRights;
+    s += '|' + (cr.wK ? 1 : 0) + (cr.wQ ? 1 : 0) + (cr.bK ? 1 : 0) + (cr.bQ ? 1 : 0);
+    if (this.enPassantTarget) s += '|' + this.enPassantTarget.row + ',' + this.enPassantTarget.col;
+    return s;
+  }
+
+  _trackPosition() {
+    if (!this._posKeys) this._posKeys = [];
+    this._posKeys.push(this._positionKey());
+  }
+
+  // 同一局面出现三次 → 判和
+  _threefold() {
+    const h = this._posKeys || [];
+    if (h.length < 3) return false;
+    const last = h[h.length - 1];
+    let same = 0;
+    for (const x of h) if (x === last) same++;
+    return same >= 3;
+  }
+
+  // 距上次吃子或兵移动过了多少个半回合（50 回合规则 = 100 半回合）
+  _halfmoveClock() {
+    let n = 0;
+    for (let i = this.moveHistory.length - 1; i >= 0; i--) {
+      const e = this.moveHistory[i];
+      if (!e || !e.move) break;
+      if (e.captured) break;
+      const piece = e.boardBefore ? e.boardBefore[e.move.fromRow][e.move.fromCol] : null;
+      if (piece && piece.type === IC_PAWN) break;
+      n++;
+    }
+    return n;
+  }
+
   _checkGameEnd(justMoved) {
     const next = 1 - justMoved;
+    this._trackPosition();
     const inCheck = this._isInCheck(this.board, next);
     const noMoves = this._allLegalMoves(this.board, next, this.castlingRights, this.enPassantTarget).length === 0;
     if (noMoves) {
@@ -768,6 +837,25 @@ class ChessGame {
         this.winnerSide = null;
         this.gameResult = '平局！逼和（Stalemate）';
       }
+      return;
+    }
+    // 以下三种和棋原实现都没有（只有将杀 / 逼和）
+    if (this._insufficientMaterial()) {
+      this.gameOver = true;
+      this.winnerSide = null;
+      this.gameResult = '平局！子力不足';
+      return;
+    }
+    if (this._threefold()) {
+      this.gameOver = true;
+      this.winnerSide = null;
+      this.gameResult = '平局！三次重复局面';
+      return;
+    }
+    if (this._halfmoveClock() >= 100) {
+      this.gameOver = true;
+      this.winnerSide = null;
+      this.gameResult = '平局！50 回合无吃子无兵移动';
     }
   }
 
@@ -825,7 +913,9 @@ class ChessGame {
     AIEngine.cancel();
     this.castlingRights = { wK: true, wQ: true, bK: true, bQ: true };
     this.enPassantTarget = null; this.promotionPending = null;
+    this._posKeys = [];
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
+    this._trackPosition();   // 初始局面入表（见 init）
     currentRenderFn = () => this.render();
     this.render();
     updateUI();
@@ -845,6 +935,7 @@ class ChessGame {
     }
     this.lastMove = this.moveHistory.length > 0 ? this.moveHistory[this.moveHistory.length - 1].move : null;
     this.currentTurn = this.moveHistory.length % 2 === 0 ? IC_WHITE : IC_BLACK;
+    if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length + 1);
     this.clearSelection();
     updateUI();
     this.render();
@@ -1037,6 +1128,7 @@ class ChessGame {
     if (e.oldCastling) this.castlingRights = e.oldCastling;
     if (e.oldEnPassant !== undefined) this.enPassantTarget = e.oldEnPassant;
     if (e.captured) { (e.captured.side === IC_WHITE ? this.capturedByBlack : this.capturedByWhite).pop(); }
+    if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length + 1);
     this.lastMove = this.moveHistory.length > 0 ? this.moveHistory[this.moveHistory.length - 1].move : null;
     this.currentTurn = this.moveHistory.length % 2 === 0 ? IC_WHITE : IC_BLACK;
     this.selectedPiece = null;

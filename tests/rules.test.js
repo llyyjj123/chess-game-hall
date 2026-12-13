@@ -21,6 +21,7 @@ const CC_CANNON = 5;
 const CC_PAWN = 6;
 const IC_PAWN = 0;
 const IC_KNIGHT = 1;
+const IC_BISHOP = 2;
 const IC_ROOK = 3;
 const IC_QUEEN = 4;
 const IC_KING = 5;
@@ -228,6 +229,49 @@ test('国象：吃过路兵', () => {
   ic._applyMove({ fromRow: 4, fromCol: 4, toRow: 5, toCol: 3, enPassant: true }, ic.board[4][4]);
   assert.equal(ic.board[4][3], null, '被吃的白兵应被提掉');
   assert.equal(ic.board[5][3].type, IC_PAWN);
+});
+
+test('国象：子力不足判和（回归）', () => {
+  ic.init();
+  clearBoard(ic, 8, 8);
+  ic.board[0][0] = { type: IC_KING, side: IC_BLACK };
+  ic.board[7][7] = { type: IC_KING, side: IC_WHITE };
+  ic.board[7][0] = { type: IC_BISHOP, side: IC_WHITE }; // K+B vs K
+  ic._checkGameEnd(IC_WHITE);
+  assert.equal(ic.gameOver, true);
+  assert.equal(ic.getWinnerSide(), null);
+  assert.match(ic.gameResult, /子力不足/);
+});
+
+test('国象：三次重复局面判和（回归）', () => {
+  ic.init();
+  const key = ic._positionKey();
+  ic._posKeys = [key, key, key];
+  ic._checkGameEnd(IC_WHITE);
+  assert.equal(ic.gameOver, true);
+  assert.equal(ic.getWinnerSide(), null);
+  assert.match(ic.gameResult, /三次重复/);
+});
+
+test('国象：50 回合无吃子无兵移动判和（回归）', () => {
+  ic.init();
+  clearBoard(ic, 8, 8);
+  ic.board[0][0] = { type: IC_KING, side: IC_BLACK };
+  ic.board[7][7] = { type: IC_KING, side: IC_WHITE };
+  ic.board[0][1] = { type: IC_KNIGHT, side: IC_BLACK };
+  ic.board[7][1] = { type: IC_KNIGHT, side: IC_WHITE };
+  // 伪造 100 个半回合的历史：全是马在走，不吃子、不是兵
+  ic.moveHistory = [];
+  for (let i = 0; i < 100; i++) {
+    ic.moveHistory.push({
+      move: { fromRow: 0, fromCol: 1, toRow: 2, toCol: 2 },
+      captured: null,
+      boardBefore: ic._cloneBoard(ic.board),
+    });
+  }
+  ic._checkGameEnd(IC_WHITE);
+  assert.equal(ic.gameOver, true);
+  assert.match(ic.gameResult, /50 回合/);
 });
 
 test('国象：逼和判平局且无胜方', () => {
