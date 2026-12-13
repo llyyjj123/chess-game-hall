@@ -497,35 +497,55 @@ class GoGame {
     this.aiThinking = true;
     updateUI();
 
+    const token = (this._aiToken = (this._aiToken || 0) + 1);
     setTimeout(() => {
-      if (this.gameOver) { this.aiThinking = false; updateUI(); return; }
-      let move;
-      try {
-        move = this._getAIMove();
-      } catch (e) {
-        // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
-        console.error('[GO] AI 思考异常，已放弃本步：', e);
-        this.aiThinking = false;
-        this.currentPlayer = this.humanColor;   // 把回合还给玩家
-        updateUI();
-        this.render();
-        return;
-      }
-      if (move.row >= 0 && !this._isSuicide(move.row, move.col, 3 - this.humanColor)) {
-        this._placeStone(move.row, move.col);
-      } else {
-        this.passCount++;
-        updateMoveLog(this.currentPlayer === 1 ? '● 停着' : '○ 停着');
-        if (this.passCount >= 2) {
-          this._endGame();
-          updateUI();
-        }
-      }
-      this.currentPlayer = this.humanColor;
-      this.aiThinking = false;
-      updateUI();
-      this.render();
+      if (this.gameOver || token !== this._aiToken) return;
+      const done = (move) => {
+        if (token !== this._aiToken || this.gameOver) return;
+        this._applyAIMove(move);
+      };
+      // 搜索放进 Worker，主线程不阻塞；失败时回退同步搜索
+      AI.search('go', {
+        board: this.board, boardSize: this.boardSize, koPoint: this.koPoint,
+        humanColor: this.humanColor, difficulty: this.difficulty,
+        historyLen: this.moveHistory.length,
+      })
+        .then(done)
+        .catch((err) => {
+          if (AI.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
+          console.warn('[GO] Worker 搜索失败，回退同步搜索：', err && err.message);
+          let move;
+          try { move = this._getAIMove(); }
+          catch (e) {
+            // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
+            console.error('[GO] AI 思考异常，已放弃本步：', e);
+            this.aiThinking = false;
+            this.currentPlayer = this.humanColor;   // 把回合还给玩家
+            updateUI();
+            this.render();
+            return;
+          }
+          done(move);
+        });
     }, 200 + Math.random() * 200);
+  }
+
+  // 把搜索结果落到棋盘上（原 _scheduleAI 的后半段）
+  _applyAIMove(move) {
+    if (move && move.row >= 0 && !this._isSuicide(move.row, move.col, 3 - this.humanColor)) {
+      this._placeStone(move.row, move.col);
+    } else {
+      this.passCount++;
+      updateMoveLog(this.currentPlayer === 1 ? '● 停着' : '○ 停着');
+      if (this.passCount >= 2) {
+        this._endGame();
+        updateUI();
+      }
+    }
+    this.currentPlayer = this.humanColor;
+    this.aiThinking = false;
+    updateUI();
+    this.render();
   }
 
   newGame() {
@@ -535,6 +555,8 @@ class GoGame {
     this.passCount = 0; this.gameOver = false; this.gameResult = '';
     this.aiThinking = false; this.lastMove = null;
     this.winnerSide = null;
+    this._aiToken = (this._aiToken || 0) + 1;   // 作废任何在途的搜索结果
+    AI.cancel();
     this.blackPrisoners = 0; this.whitePrisoners = 0;
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     this.statusDotClass = 'white';
@@ -775,6 +797,11 @@ class GoGame {
   getCapturedHTML() { return ''; }
   // 胜方（'black' / 'white' / null），供再来一局时服务端判定谁先手
   getWinnerSide() { return this.gameOver ? (this.winnerSide || null) : null; }
-  cleanup() {}
+  // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上
+  cleanup() {
+    this._aiToken = (this._aiToken || 0) + 1;
+    AI.cancel();
+    this.aiThinking = false;
+  }
 }
 

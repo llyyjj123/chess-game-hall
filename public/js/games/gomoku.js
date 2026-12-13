@@ -417,29 +417,48 @@ class GomokuGame {
     this.aiThinking = true;
     updateUI();
 
+    const token = (this._aiToken = (this._aiToken || 0) + 1);
     const delay = this.difficulty >= 2 ? 300 : 150;
     setTimeout(() => {
-      if (this.gameOver) { this.aiThinking = false; updateUI(); return; }
-      let move;
-      try {
-        move = this._getAIMove();
-      } catch (e) {
-        // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
-        console.error('[GK] AI 思考异常，已放弃本步：', e);
-        this.aiThinking = false;
-        this.currentPlayer = this.humanColor;   // 把回合还给玩家
-        updateUI();
-        this.render();
-        return;
-      }
-      if (move.row >= 0) {
-        this._placeStone(move.row, move.col, 3 - this.humanColor);
-        this.currentPlayer = this.humanColor;
-      }
-      this.aiThinking = false;
-      updateUI();
-      this.render();
+      if (this.gameOver || token !== this._aiToken) return;
+      const done = (move) => {
+        if (token !== this._aiToken || this.gameOver) return;
+        this._applyAIMove(move);
+      };
+      // 搜索放进 Worker，主线程不阻塞；失败时回退同步搜索
+      AI.search('gomoku', {
+        board: this.board, gkSize: this.gkSize,
+        humanColor: this.humanColor, difficulty: this.difficulty,
+      })
+        .then(done)
+        .catch((err) => {
+          if (AI.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
+          console.warn('[GK] Worker 搜索失败，回退同步搜索：', err && err.message);
+          let move;
+          try { move = this._getAIMove(); }
+          catch (e) {
+            // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
+            console.error('[GK] AI 思考异常，已放弃本步：', e);
+            this.aiThinking = false;
+            this.currentPlayer = this.humanColor;   // 把回合还给玩家
+            updateUI();
+            this.render();
+            return;
+          }
+          done(move);
+        });
     }, delay + Math.random() * 100);
+  }
+
+  // 把搜索结果落到棋盘上（原 _scheduleAI 的后半段）
+  _applyAIMove(move) {
+    if (move && move.row >= 0) {
+      this._placeStone(move.row, move.col, 3 - this.humanColor);
+      this.currentPlayer = this.humanColor;
+    }
+    this.aiThinking = false;
+    updateUI();
+    this.render();
   }
 
   applyOpponentMove(data) {
@@ -458,6 +477,8 @@ class GomokuGame {
     this.currentPlayer = 1; this.moveHistory = []; this.gameOver = false; this.gameResult = '';
     this.aiThinking = false; this.lastMove = null; this.winningCells = []; this.statusDotClass = 'white';
     this.winnerSide = null;
+    this._aiToken = (this._aiToken || 0) + 1;   // 作废任何在途的搜索结果
+    AI.cancel();
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     currentRenderFn = () => this.render();
     this.render();
@@ -632,6 +653,11 @@ class GomokuGame {
     if (!this.gameOver) return null;
     return this.winnerSide || null;
   }
-  cleanup() {}
+  // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上
+  cleanup() {
+    this._aiToken = (this._aiToken || 0) + 1;
+    AI.cancel();
+    this.aiThinking = false;
+  }
 }
 

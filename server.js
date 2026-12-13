@@ -59,6 +59,7 @@ app.use(helmet({
       'img-src': ["'self'", 'data:', 'blob:'],
       'font-src': ["'self'", 'data:'],
       'connect-src': ["'self'", 'ws:', 'wss:'],
+      'worker-src': ["'self'"],
       'object-src': ["'none'"],
       'frame-ancestors': ["'none'"],
       'base-uri': ["'self'"],

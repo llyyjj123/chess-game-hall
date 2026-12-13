@@ -459,52 +459,67 @@ class ChineseChessGame {
     this.aiThinking = true;
     updateUI();
 
-    const delay = this.difficulty >= 2 ? 300 + Math.random() * 200 : 0;
+    const token = (this._aiToken = (this._aiToken || 0) + 1);
     setTimeout(() => {
-      if (this.gameOver) { this.aiThinking = false; updateUI(); return; }
-      let move;
-      try {
-        move = this._getAIMove();
-      } catch (e) {
-        // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
-        console.error('[CC] AI 思考异常，已放弃本步：', e);
-        this.aiThinking = false;
-        this.currentTurn = RED;      // 把回合还给玩家
-        updateUI();
-        this.render();
-        return;
-      }
-      if (move) {
-        const piece = this.board[move.fromRow][move.fromCol];
-        const notation = this._getMoveNotation(move, this.board);
-        const from = getBoardXY(move.fromRow, move.fromCol);
-        const to = getBoardXY(move.toRow, move.toCol);
-        animatePulse(from.x, from.y, 'rgba(120,200,255,0.8)', this.pieceR, 400);
-        setTimeout(() => animatePulse(to.x, to.y, 'rgba(120,200,255,0.9)', this.pieceR, 500), 400);
-        const boardBefore = this._cloneBoard(this.board);
-        const { board: nb, captured } = this._makeMove(this.board, move);
-        this.board = nb;
-        if (captured) this.capturedByBlack.push(captured);
-        this.moveHistory.push({ move, captured, boardBefore });
-        this.lastMove = move;
-        this.currentTurn = RED;
-        this.aiThinking = false;
-        updateMoveLog(notation);
-        this._checkGameEnd(BLACK);
-        this._soundAfterMove(captured, BLACK);
-        this.render();
-        updateUI();
-      } else {
-        this.aiThinking = false;
-        const allMoves = this._allLegalMoves(this.board, BLACK);
-        if (allMoves.length === 0) {
-          this.gameOver = true;
-          this.winnerSide = 'red';
-          this.gameResult = this._isInCheck(this.board, BLACK) ? '红方获胜！将死！' : '红方获胜！困毙黑方';
-        }
-        updateUI();
-      }
+      if (this.gameOver || token !== this._aiToken) return;
+      const done = (move) => {
+        if (token !== this._aiToken || this.gameOver) return;   // 已被新局 / 取消接管
+        this._applyAIMove(move);
+      };
+      // 搜索放进 Worker，主线程不阻塞；失败时回退同步搜索
+      AI.search('chinese-chess', { board: this.board, difficulty: this.difficulty })
+        .then(done)
+        .catch((err) => {
+          if (AI.isCancelled(err) || token !== this._aiToken || this.gameOver) return;
+          console.warn('[CC] Worker 搜索失败，回退同步搜索：', err && err.message);
+          let move;
+          try { move = this._getAIMove(); }
+          catch (e) {
+            // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
+            console.error('[CC] AI 思考异常，已放弃本步：', e);
+            this.aiThinking = false;
+            this.currentTurn = RED;      // 把回合还给玩家
+            updateUI();
+            this.render();
+            return;
+          }
+          done(move);
+        });
     }, 250 + Math.random() * 150);
+  }
+
+  // 把搜索结果落到棋盘上（原 _scheduleAI 的后半段）
+  _applyAIMove(move) {
+    if (!move) {
+      this.aiThinking = false;
+      const allMoves = this._allLegalMoves(this.board, BLACK);
+      if (allMoves.length === 0) {
+        this.gameOver = true;
+        this.winnerSide = 'red';
+        this.gameResult = this._isInCheck(this.board, BLACK) ? '红方获胜！将死！' : '红方获胜！困毙黑方';
+      }
+      updateUI();
+      return;
+    }
+    const piece = this.board[move.fromRow][move.fromCol];
+    const notation = this._getMoveNotation(move, this.board);
+    const from = getBoardXY(move.fromRow, move.fromCol);
+    const to = getBoardXY(move.toRow, move.toCol);
+    animatePulse(from.x, from.y, 'rgba(120,200,255,0.8)', this.pieceR, 400);
+    setTimeout(() => animatePulse(to.x, to.y, 'rgba(120,200,255,0.9)', this.pieceR, 500), 400);
+    const boardBefore = this._cloneBoard(this.board);
+    const { board: nb, captured } = this._makeMove(this.board, move);
+    this.board = nb;
+    if (captured) this.capturedByBlack.push(captured);
+    this.moveHistory.push({ move, captured, boardBefore });
+    this.lastMove = move;
+    this.currentTurn = RED;
+    this.aiThinking = false;
+    updateMoveLog(notation);
+    this._checkGameEnd(BLACK);
+    this._soundAfterMove(captured, BLACK);
+    this.render();
+    updateUI();
   }
 
   _checkGameEnd(justMoved) {
@@ -629,6 +644,8 @@ class ChineseChessGame {
     this.moveHistory = []; this._posKeys = []; this.capturedByRed = []; this.capturedByBlack = [];
     this.gameOver = false; this.gameResult = ''; this.aiThinking = false; this.lastMove = null;
     this.winnerSide = null;
+    this._aiToken = (this._aiToken || 0) + 1;   // 作废任何在途的搜索结果
+    AI.cancel();
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     this._calcSizes();
     currentRenderFn = () => this.render();
@@ -819,6 +836,11 @@ class ChineseChessGame {
   getHintText() { return '点击己方棋子选中 · 点击目标位置走棋 · Esc取消'; }
   // 胜方（'red' / 'black' / null），供再来一局时服务端判定谁先手
   getWinnerSide() { return this.gameOver ? (this.winnerSide || null) : null; }
-  cleanup() {}
+  // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上
+  cleanup() {
+    this._aiToken = (this._aiToken || 0) + 1;
+    AI.cancel();
+    this.aiThinking = false;
+  }
 }
 
