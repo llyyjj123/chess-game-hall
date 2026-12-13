@@ -18,6 +18,10 @@ const PIECE_WORDS_BLACK = ['将','士','象','马','车','炮','卒'];
 const CC_VALUES = [10000, 200, 200, 400, 900, 450, 100];
 const CC_PAWN_CROSSED = 200;
 
+// 「困难」档的时间预算（毫秒）。该档原先不传 deadline，搜索会一直跑到底；
+// 叠加静态搜索后开局实测要 9.9 秒，主线程全程卡死。
+const CC_HARD_BUDGET_MS = 1500;
+
 const ROOK_BONUS = [[14,14,14,14,14,14,14,14,14],[16,20,18,24,24,24,18,20,16],[10,12,14,16,16,16,14,12,10],[8,10,10,12,12,12,10,10,8],[6,8,8,10,10,10,8,8,6],[4,6,6,8,8,8,6,6,4],[2,4,4,6,6,6,4,4,2],[2,4,4,6,6,6,4,4,2],[0,2,2,4,4,4,2,2,0],[-2,0,0,2,2,2,0,0,-2]];
 const HORSE_BONUS = [[0,-2,0,0,0,0,0,-2,0],[0,2,4,4,2,4,4,2,0],[2,4,8,6,8,6,8,4,2],[2,6,6,8,10,8,6,6,2],[0,4,8,10,12,10,8,4,0],[0,4,6,10,12,10,6,4,0],[-2,2,4,8,8,8,4,2,-2],[0,-2,2,4,4,4,2,-2,0],[0,0,-2,2,2,2,-2,0,0],[-4,0,0,0,0,0,0,0,-4]];
 const CANNON_BONUS = [[0,0,2,4,4,4,2,0,0],[0,2,4,4,6,4,4,2,0],[2,4,6,6,8,6,6,4,2],[2,4,6,6,8,6,6,4,2],[0,2,4,6,6,6,4,2,0],[0,2,4,4,6,4,4,2,0],[-2,0,2,2,4,2,2,0,-2],[0,0,0,2,2,2,0,0,0],[0,0,-2,0,2,0,-2,0,0],[0,0,0,-2,0,-2,0,0,0]];
@@ -349,11 +353,13 @@ class ChineseChessGame {
       return bm;
     }
     if(this.difficulty===2){
+      const deadline=Date.now()+CC_HARD_BUDGET_MS;
       const ord=this._orderMoves(this.board,[...all]).slice(0,30);
       let bm=ord[0],bs=-Infinity;
       for(const m of ord){
+        if(Date.now()>deadline)break;
         const s=this._cloneBoard(this.board);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;
-        const sc=this._minimax(s,3,-Infinity,Infinity,false,BLACK);if(sc>bs){bs=sc;bm=m;}
+        const sc=this._minimax(s,3,-Infinity,Infinity,false,BLACK,deadline);if(sc>bs){bs=sc;bm=m;}
       }
       return bm;
     }

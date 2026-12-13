@@ -13,6 +13,10 @@ const IC_WHITE = 0, IC_BLACK = 1;
 const IC_CHARS = ['♙♟','♘♞','♗♝','♖♜','♕♛','♔♚'];
 const IC_VALUES = [100, 320, 330, 500, 900, 20000];
 
+// 「困难」档的时间预算（毫秒）。该档原先不传 deadline，搜索会一直跑到底，
+// 复杂局面下主线程会被长时间阻塞。
+const IC_HARD_BUDGET_MS = 1500;
+
 // Piece-square tables (White perspective: row 0 = rank 8, row 7 = rank 1)
 const IC_KNIGHT_PST = [[-50,-40,-30,-30,-30,-30,-40,-50],[-40,-20,0,0,0,0,-20,-40],[-30,0,10,15,15,10,0,-30],[-30,5,15,20,20,15,5,-30],[-30,0,15,20,20,15,0,-30],[-30,5,10,15,15,10,5,-30],[-40,-20,0,5,5,0,-20,-40],[-50,-40,-30,-30,-30,-30,-40,-50]];
 const IC_BISHOP_PST = [[-20,-10,-10,-10,-10,-10,-10,-20],[-10,0,0,0,0,0,0,-10],[-10,0,10,10,10,10,0,-10],[-10,5,5,10,10,5,5,-10],[-10,0,10,10,10,10,0,-10],[-10,10,10,10,10,10,10,-10],[-10,5,0,0,0,0,5,-10],[-20,-10,-10,-10,-10,-10,-10,-20]];
@@ -462,12 +466,14 @@ class ChessGame {
       return bm;
     }
     if(this.difficulty===2){
+      const deadline=Date.now()+IC_HARD_BUDGET_MS;
       const ord=this._orderMoves(this.board,[...all]).slice(0,30);
       let bm=ord[0],bs=-Infinity;
       for(const m of ord){
+        if(Date.now()>deadline)break;
         const ns=this._advanceState(this.board,m,cr0,ep0);
         const s=this._applySearchMove(this.board,m);
-        const sc=this._minimax(s,3,-Infinity,Infinity,false,ns.cr,ns.ep);
+        const sc=this._minimax(s,3,-Infinity,Infinity,false,ns.cr,ns.ep,deadline);
         if(sc>bs){bs=sc;bm=m;}
       }
       return bm;
