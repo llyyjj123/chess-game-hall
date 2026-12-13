@@ -4,7 +4,10 @@
    主题通过 <html data-theme="dark|light"> 切换，默认深色。
    =================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@400;500;700&display=swap');
+/* 字体：原先 @import Google Fonts（Ma Shan Zheng / Noto Sans SC）。
+   该域名在中国大陆不可达，而 @import 在样式表里是渲染阻塞的 —— 首屏要等两次跨境往返，
+   失败时直接白屏数秒，同时把用户 IP 暴露给第三方。改为纯本地字体栈，
+   标题回退到楷体，界面回退到系统 UI 字体。 */
 
 :root {
   /* ── 字体：控件用无衬线，标题用书法体，棋子用楷体 ── */

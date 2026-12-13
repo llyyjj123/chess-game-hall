@@ -2,11 +2,39 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
+const helmet = require('helmet');
+const compression = require('compression');
 const { Server } = require('socket.io');
 
 const app = express();
 const httpServer = http.createServer(app);
-const io = new Server(httpServer);
+
+/* ── 安全配置（可用环境变量覆盖）── */
+const TRUST_PROXY     = process.env.TRUST_PROXY === '1';   // 挂在 nginx 后面时设为 1
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+const MAX_HTTP_BUFFER = 64 * 1024;   // 单条消息上限（socket.io 默认 1MB）
+const EVENTS_PER_SEC  = 40;          // 单连接事件限流
+
+// Origin 校验：无 Origin（同源请求、Electron 壳、curl）放行；
+// 未配置白名单时退化为「只允许同源」—— Origin 的 host 必须与 Host 头一致。
+// 原实现完全不校验，实测任意站点（evil.example）都能完成 WebSocket 升级。
+function isOriginAllowed(origin, hostHeader) {
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.length) return ALLOWED_ORIGINS.includes(origin);
+  try { return new URL(origin).host === hostHeader; } catch (e) { return false; }
+}
+
+const io = new Server(httpServer, {
+  maxHttpBufferSize: MAX_HTTP_BUFFER,
+  // 不下发 CORS 头：跨站 XHR 轮询会被浏览器直接拦掉；WebSocket 升级由 allowRequest 把关
+  cors: { origin: ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : false },
+  allowRequest: (req, cb) => {
+    const origin = req.headers.origin;
+    if (isOriginAllowed(origin, req.headers.host)) return cb(null, true);
+    console.warn(`[sec] 拒绝跨源连接 origin=${origin} host=${req.headers.host}`);
+    cb(null, false);
+  },
+});
 
 // ── 只托管 public/ ────────────────────────────────────────────────
 // 原实现是 express.static(__dirname)，把整个项目目录挂到公网 ——
@@ -17,6 +45,31 @@ if (!fs.existsSync(PUBLIC_DIR)) {
   console.error('[FATAL] 找不到 public/ 目录。请确认前端文件已放在 ' + PUBLIC_DIR);
   process.exit(1);
 }
+// CSP：脚本只允许同源（index.html 的主题初始化已抽成 js/core/theme-init.js，不再需要内联脚本）；
+// 样式需要 'unsafe-inline'，因为面板里有 style="..." 属性。
+// useDefaults:false 是为了去掉默认的 upgrade-insecure-requests —— 站点是 HTTP 部署，强升 HTTPS 会直接打不开。
+app.use(helmet({
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      'default-src': ["'self'"],
+      'script-src': ["'self'"],
+      'script-src-attr': ["'none'"],
+      'style-src': ["'self'", "'unsafe-inline'"],
+      'img-src': ["'self'", 'data:', 'blob:'],
+      'font-src': ["'self'", 'data:'],
+      'connect-src': ["'self'", 'ws:', 'wss:'],
+      'object-src': ["'none'"],
+      'frame-ancestors': ["'none'"],
+      'base-uri': ["'self'"],
+      'form-action': ["'self'"],
+    },
+  },
+  frameguard: { action: 'deny' },
+  referrerPolicy: { policy: 'same-origin' },
+  crossOriginEmbedderPolicy: false,
+}));
+app.use(compression());
 app.use(express.static(PUBLIC_DIR));
 
 const PORT = process.env.PORT || 3000;
@@ -62,6 +115,17 @@ function memberOf(room, socketId) {
 
 function otherSideOf(room, side) {
   return side === room.host.side ? room.joiner.side : room.host.side;
+}
+
+// 客户端真实 IP。挂在 nginx 后面时（TRUST_PROXY=1）优先取 X-Forwarded-For 的第一段；
+// 否则只能拿到握手地址 —— 此时所有人共用 127.0.0.1，MAX_ROOMS_PER_IP 会退化成全服配额。
+let warnedLoopback = false;
+function clientIp(socket) {
+  if (TRUST_PROXY) {
+    const xff = socket.handshake.headers['x-forwarded-for'];
+    if (xff) return String(xff).split(',')[0].trim().replace(/^::ffff:/, '');
+  }
+  return (socket.handshake.address || '').replace(/^::ffff:/, '');
 }
 
 function resetClocks(room) {
@@ -110,12 +174,30 @@ function destroyRoom(roomId, reason) {
 io.on('connection', (socket) => {
   console.log(`[+] ${socket.id}`);
 
+  // 单连接事件限流：1 秒内超过 EVENTS_PER_SEC 个事件直接断开
+  socket.use(([event], next) => {
+    const now = Date.now();
+    const rl = socket.data.rl || (socket.data.rl = { start: now, count: 0 });
+    if (now - rl.start > 1000) { rl.start = now; rl.count = 0; }
+    if (++rl.count > EVENTS_PER_SEC) {
+      console.warn(`[sec] 事件限流：${socket.id} 在 ${event} 上超限，断开连接`);
+      socket.disconnect(true);
+      return;
+    }
+    next();
+  });
+
   /* ── 建房 ── */
   socket.on('create-room', ({ gameType, playerId }, cb) => {
     cb = cb || function () {};
     if (!FIRST_MOVER[gameType]) return cb({ error: 'Invalid game type' });
 
-    const ip = (socket.handshake.address || '').replace(/^::ffff:/, '');
+    const ip = clientIp(socket);
+    if (!TRUST_PROXY && !warnedLoopback && (ip === '127.0.0.1' || ip === '::1')) {
+      warnedLoopback = true;
+      console.warn('[warn] 握手地址是回环地址，多半是挂在 nginx 后面 —— 请设置 TRUST_PROXY=1，' +
+                   '否则 MAX_ROOMS_PER_IP 会退化成「全服只能开 5 个房间」');
+    }
     const mine = roomsByIp.get(ip) || 0;
     if (rooms.size >= MAX_ROOMS) return cb({ error: '服务器繁忙，请稍后再试' });
     if (mine >= MAX_ROOMS_PER_IP) return cb({ error: '创建房间过于频繁，请稍后再试' });

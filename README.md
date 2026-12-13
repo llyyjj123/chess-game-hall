@@ -451,9 +451,33 @@ location / {
     proxy_http_version 1.1;
     proxy_set_header Upgrade    $http_upgrade;
     proxy_set_header Connection "upgrade";
+    proxy_set_header Host       $host;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
     proxy_read_timeout 600s;
 }
 ```
+
+挂 nginx 时**必须**同时设置 `TRUST_PROXY=1`，否则服务端拿到的客户端 IP 永远是
+`127.0.0.1`，单 IP 建房上限（`MAX_ROOMS_PER_IP=5`）会退化成**全服只能开 5 个房间**：
+
+```bash
+TRUST_PROXY=1 PORT=8080 node server.js
+```
+
+前端与后端不同源时（例如静态资源放 CDN），需要显式放行来源，否则 WebSocket 升级
+会被 `allowRequest` 拒绝（返回 400）：
+
+```bash
+ALLOWED_ORIGINS=https://你的域名 node server.js
+```
+
+不配置时默认「只允许同源」—— Origin 的 host 必须与 Host 头一致；
+无 Origin 的请求（同源请求、Electron 壳、curl）一律放行。
+
+其他安全项（已内置，无需配置）：CSP（脚本仅同源）、`X-Frame-Options: DENY`、
+`X-Content-Type-Options: nosniff`、gzip 压缩、单条消息 64KB 上限、
+单连接每秒 40 个事件限流（超限直接断开）。
 
 ### 更新已部署的实例
 
@@ -475,7 +499,7 @@ pm2 restart chess-game-hall
 | 前端 | 原生 JavaScript（无框架、无构建）、Canvas 2D、CSS 自定义属性 |
 | 后端 | Node.js、Express 4、Socket.IO 4 |
 | 音效 | Web Audio API 实时合成 |
-| 字体 | Ma Shan Zheng（标题）、Noto Sans SC（界面） |
+| 字体 | 纯本地字体栈：标题楷体 / 界面系统 UI 字体（不再依赖 Google Fonts） |
 
 浏览器要求：支持 Canvas 2D、CSS 自定义属性、ES2018。现代 Chrome / Edge / Firefox / Safari 均可。
 
