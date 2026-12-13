@@ -49,6 +49,7 @@ class MultiplayerManager {
     this.turn = null;
     this.turnStartedAt = 0;
     this.clockOffset = 0;
+    this.clockPaused = false;
     this.offline = false;
     this.rejected = null;
     this._pendingAction = null;
@@ -208,12 +209,17 @@ class MultiplayerManager {
       updateMPPanel();
     });
 
+    // 断线宽限期内计时暂停 / 恢复
+    this.socket.on('clock-pause', (p) => { this.clockPaused = true; this.applyClock(p); updateMPPanel(); });
+    this.socket.on('clock-resume', (p) => { this.clockPaused = false; this.applyClock(p); updateMPPanel(); });
+
     this.socket.on('opponent-left', () => {
       this.roomId = null;
       this.mySide = null;
       this.oppSide = null;
       this.clock = null;
       this.offline = false;
+      this.clockPaused = false;
       if (activeGame) {
         activeGame.multiplayer = false;
         activeGame.mySide = null;
@@ -384,6 +390,7 @@ class MultiplayerManager {
     this.clock = null;
     this.seq = 0;
     this.offline = false;
+    this.clockPaused = false;
     if (activeGame) {
       activeGame.multiplayer = false;
       activeGame.mySide = null;
@@ -439,7 +446,10 @@ function updateMPPanel() {
   const isWaiting = mp.roomId && !(activeGame && activeGame.multiplayer);
   let statusText, statusCls;
   if (!mp.connected) { statusText = '连接已断开，正在重连…'; statusCls = 'waiting'; }
-  else if (mp.offline) { statusText = '对手掉线，等待重连…'; statusCls = 'waiting'; }
+  else if (mp.offline) {
+    statusText = mp.clockPaused ? '对手掉线，计时已暂停，等待重连…' : '对手掉线，等待重连…';
+    statusCls = 'waiting';
+  }
   else if (isWaiting) { statusText = '等待对手加入…'; statusCls = 'waiting'; }
   else { statusText = '已连接 · 你是' + getMPSideLabel(mp.mySide, activeGameId); statusCls = 'connected'; }
 
@@ -466,7 +476,8 @@ function renderClocks() {
   box.style.display = '';
 
   const now = Date.now() + (mp.clockOffset || 0);
-  const elapsed = now - (mp.turnStartedAt || now);
+  // 断线宽限期内暂停计时：显示冻结在暂停那一刻的剩余时间
+  const elapsed = mp.clockPaused ? 0 : now - (mp.turnStartedAt || now);
   const remaining = (side) => {
     const base = mp.clock[side];
     if (base === undefined) return null;

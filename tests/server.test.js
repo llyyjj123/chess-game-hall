@@ -72,7 +72,9 @@ before(async () => {
   PORT = await freePort();
   server = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(PORT) },
+    // 放宽单 IP 建房配额：用例之间会留下未销毁的房间（断线宽限期 30s 才回收），
+    // 默认 5 个会让后面的用例建房失败
+    env: { ...process.env, PORT: String(PORT), MAX_ROOMS_PER_IP: '1000' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const deadline = Date.now() + 12000;
@@ -294,6 +296,44 @@ test('断线重连：回放漏掉的着法（回归）', async () => {
     if (A) A.close();
     B.close();
     if (A2) A2.close();
+  }
+});
+
+test('断线宽限期内暂停计时（回归）', async () => {
+  const A = io(URL(), { transports: ['websocket'] });
+  let B = io(URL(), { transports: ['websocket'] });
+  let B2 = null;
+  try {
+    await wait(300);
+    const created = await emit(A, 'create-room', { gameType: 'gomoku', playerId: 'pA' });
+    await emit(B, 'join-room', { roomId: created.roomId, gameType: 'gomoku', playerId: 'pB' });
+    const RID = created.roomId;
+
+    // A（黑）走一步 → 轮到白（B）
+    const om = once(B, 'opponent-move');
+    A.emit('move', { roomId: RID, moveData: { row: 9, col: 9 }, seq: 1 });
+    await om;
+
+    // B 断线（此时轮到 B）→ 应暂停计时
+    const pauseP = once(A, 'clock-pause');
+    B.close();
+    B = null;
+    const pause = await pauseP;
+    assert.equal(pause.turn, 'white');
+    assert.equal(typeof pause.clock.white, 'number');
+
+    // B 重连 → 应恢复计时
+    B2 = io(URL(), { transports: ['websocket'] });
+    await wait(500);
+    const resumeP = once(A, 'clock-resume');
+    const res = await emit(B2, 'rejoin-room', { roomId: RID, playerId: 'pB', seq: 1 });
+    assert.equal(res.ok, true);
+    const resume = await resumeP;
+    assert.equal(resume.turn, 'white');
+  } finally {
+    A.close();
+    if (B) B.close();
+    if (B2) B2.close();
   }
 });
 

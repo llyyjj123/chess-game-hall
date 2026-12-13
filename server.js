@@ -81,7 +81,7 @@ const FINISHED_TTL_MS  = 10 * 60 * 1000;  // 已结束的房间多久回收
 const RECONNECT_MS     = 30 * 1000;       // 断线重连宽限期
 const TURN_MS          = Number(process.env.TURN_MS) || 10 * 60 * 1000;  // 每方基础用时（10 分钟包干）
 const MAX_ROOMS        = 1000;            // 全服房间上限
-const MAX_ROOMS_PER_IP = 5;               // 单 IP 建房上限
+const MAX_ROOMS_PER_IP = Number(process.env.MAX_ROOMS_PER_IP) || 5;   // 单 IP 建房上限
 
 const rooms = new Map();       // roomId -> room
 const roomsByIp = new Map();   // ip -> 已建房数
@@ -251,6 +251,7 @@ io.on('connection', (socket) => {
       winner: null,          // winnerKnown 为 true 时的胜方，和棋为 null
       pendingDraw: null,     // 提出和棋的一方（'host' / 'joiner'），无提议时为 null
       turnTimer: null,       // 当前回合的超时定时器
+      clockPaused: false,    // 断线宽限期内暂停计时
       moves: [],             // 着法历史（供断线重连时回放漏掉的着法）
     };
     rooms.set(roomId, room);
@@ -316,6 +317,13 @@ io.on('connection', (socket) => {
     console.log(`[room] ${roomId} rejoined by ${socket.id} (${who})`);
 
     socket.to(roomId).emit('opponent-reconnected');
+    // 断线期间暂停过计时：恢复时把 turnStartedAt 重置到当前，暂停区间不计入用时
+    if (room.clockPaused) {
+      room.clockPaused = false;
+      room.turnStartedAt = Date.now();
+      armTurnTimer(roomId);
+      socket.to(roomId).emit('clock-resume', clockPayload(room));
+    }
     // 把客户端还没处理过的着法一并回传：断线期间对手可能已经走了一手，
     // 不回放的话双方局面不同步，下一次 hash-check 必然判「局面不一致」终止对局
     const clientSeq = typeof seq === 'number' ? seq : 0;
@@ -540,6 +548,17 @@ io.on('connection', (socket) => {
     if (!immediate && room.status === 'playing' && room.joiner) {
       room.disconnected = who;
       room.disconnectedAt = Date.now();
+      // 断线宽限期内暂停计时（仅当轮到断线方 —— 对方还要走子的话时钟照走）。
+      // 原实现计时照走，挂机的一方会在 30 秒宽限内被超时判负，
+      // 随后 graceTimer 又发一次 opponent-left，在线方会连吃两个弹窗。
+      if (room.turn === room[who].side) {
+        if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
+        const elapsed = Date.now() - room.turnStartedAt;
+        room.clock[room.turn] = Math.max(0, room.clock[room.turn] - elapsed);
+        room.turnStartedAt = Date.now();
+        room.clockPaused = true;
+        io.to(roomId).emit('clock-pause', clockPayload(room));
+      }
       socket.to(roomId).emit('opponent-offline', { graceMs: RECONNECT_MS });
       if (room.graceTimer) clearTimeout(room.graceTimer);
       room.graceTimer = setTimeout(() => {
