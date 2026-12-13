@@ -256,6 +256,47 @@ test('正常终局：胜者 = 最后落子方', async () => {
   }
 });
 
+test('断线重连：回放漏掉的着法（回归）', async () => {
+  let A = io(URL(), { transports: ['websocket'] });
+  const B = io(URL(), { transports: ['websocket'] });
+  let A2 = null;
+  try {
+    await wait(300);
+    const created = await emit(A, 'create-room', { gameType: 'gomoku', playerId: 'rA' });
+    await emit(B, 'join-room', { roomId: created.roomId, gameType: 'gomoku', playerId: 'rB' });
+    const RID = created.roomId;
+
+    // A（黑）先走一步 → 轮到白
+    const om1 = once(B, 'opponent-move');
+    A.emit('move', { roomId: RID, moveData: { row: 9, col: 9 }, seq: 1 });
+    await om1;
+
+    // A 断线（此时正好轮到 B）
+    A.close();
+    A = null;
+    await wait(300);
+
+    // B 走一步（seq 2），A 收不到
+    B.emit('move', { roomId: RID, moveData: { row: 10, col: 10 }, seq: 2 });
+    await wait(300);
+
+    // A 用同一个 playerId 重连，声明自己只处理到 seq=1
+    A2 = io(URL(), { transports: ['websocket'] });
+    await wait(500);
+    const res = await emit(A2, 'rejoin-room', { roomId: RID, playerId: 'rA', seq: 1 });
+    assert.equal(res.ok, true);
+    assert.ok(Array.isArray(res.moves), '应回传漏掉的着法');
+    assert.equal(res.moves.length, 1, '只漏了一手');
+    assert.equal(res.moves[0].seq, 2);
+    assert.equal(res.moves[0].moveData.row, 10);
+    assert.equal(res.seq, 2, '服务端权威 seq');
+  } finally {
+    if (A) A.close();
+    B.close();
+    if (A2) A2.close();
+  }
+});
+
 test('超时：一方不出子，服务端到点自动判负（回归）', async () => {
   // 单独起一个 TURN_MS 很短的服务：原先只有「有人走子」才结算超时，
   // 一方挂机不出子时对局会永远挂着。

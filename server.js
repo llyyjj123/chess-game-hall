@@ -251,6 +251,7 @@ io.on('connection', (socket) => {
       winner: null,          // winnerKnown 为 true 时的胜方，和棋为 null
       pendingDraw: null,     // 提出和棋的一方（'host' / 'joiner'），无提议时为 null
       turnTimer: null,       // 当前回合的超时定时器
+      moves: [],             // 着法历史（供断线重连时回放漏掉的着法）
     };
     rooms.set(roomId, room);
     socket.join(roomId);
@@ -278,6 +279,7 @@ io.on('connection', (socket) => {
     room.winnerKnown = false;
     room.winner = null;
     room.pendingDraw = null;
+    room.moves = [];
     resetClocks(room);
     armTurnTimer(roomId);
 
@@ -291,7 +293,7 @@ io.on('connection', (socket) => {
   });
 
   /* ── 断线重连：凭 roomId + playerId 恢复席位 ── */
-  socket.on('rejoin-room', ({ roomId, playerId }, cb) => {
+  socket.on('rejoin-room', ({ roomId, playerId, seq }, cb) => {
     cb = cb || function () {};
     roomId = (roomId || '').toUpperCase();
     const room = rooms.get(roomId);
@@ -314,6 +316,10 @@ io.on('connection', (socket) => {
     console.log(`[room] ${roomId} rejoined by ${socket.id} (${who})`);
 
     socket.to(roomId).emit('opponent-reconnected');
+    // 把客户端还没处理过的着法一并回传：断线期间对手可能已经走了一手，
+    // 不回放的话双方局面不同步，下一次 hash-check 必然判「局面不一致」终止对局
+    const clientSeq = typeof seq === 'number' ? seq : 0;
+    const missed = room.moves.filter((m) => m.seq > clientSeq);
     cb(Object.assign({
       ok: true,
       roomId,
@@ -321,6 +327,7 @@ io.on('connection', (socket) => {
       opponentSide: oppSide,
       gameType: room.gameType,
       status: room.status,
+      moves: missed,
     }, clockPayload(room)));
   });
 
@@ -355,6 +362,8 @@ io.on('connection', (socket) => {
     room.lastMover = mySide;
     room.hashes = null;
     room.pendingDraw = null;                              // 有人落子，之前的和棋提议自动作废
+    room.moves.push({ seq, kind: 'move', moveData });     // 记入历史，供断线重连回放
+    if (room.moves.length > 300) room.moves.shift();
     armTurnTimer(roomId);
 
     socket.to(roomId).emit('opponent-move', { moveData, seq });
@@ -393,6 +402,8 @@ io.on('connection', (socket) => {
     room.lastMover = mySide;
     room.hashes = null;
     room.pendingDraw = null;
+    room.moves.push({ seq, kind: 'pass' });
+    if (room.moves.length > 300) room.moves.shift();
     armTurnTimer(roomId);
     socket.to(roomId).emit('opponent-pass');
     io.to(roomId).emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt });
@@ -503,6 +514,7 @@ io.on('connection', (socket) => {
     room.winnerKnown = false;
     room.winner = null;
     room.pendingDraw = null;
+    room.moves = [];
     resetClocks(room);
     armTurnTimer(roomId);
 

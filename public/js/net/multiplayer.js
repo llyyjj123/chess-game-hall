@@ -64,7 +64,7 @@ class MultiplayerManager {
       this.connected = true;
       // 断线重连：若原本在房间里，尝试恢复席位
       if (this.roomId) {
-        this.socket.emit('rejoin-room', { roomId: this.roomId, playerId: getPlayerId() }, (res) => {
+        this.socket.emit('rejoin-room', { roomId: this.roomId, playerId: getPlayerId(), seq: this.seq }, (res) => {
           if (!res || res.error) {
             alert('房间已失效：' + ((res && res.error) || '未知原因'));
             this.roomId = null;
@@ -72,13 +72,36 @@ class MultiplayerManager {
           } else {
             this.mySide = res.side;
             this.oppSide = res.opponentSide;
+            // 断线期间漏掉的对局着法必须补放，否则双方局面不同步，
+            // 下一次 hash-check 必然判「局面不一致」终止对局
+            if (activeGame && Array.isArray(res.moves) && res.moves.length) {
+              if (activeGame.moveHistory && activeGame.moveHistory.length === 0) {
+                // 页面刷新过：本地没有历史，无法按「对手着法」回放（会把己方着法也当对手的）
+                alert('断线期间对局状态已丢失，需要重新开局');
+                this.leaveRoom();
+                return;
+              }
+              // 离线期间被服务端拒绝的己方着法先撤掉
+              while (typeof res.seq === 'number' && this.seq > res.seq
+                     && activeGame.moveHistory.length > 0 && activeGame.revertLastMove) {
+                activeGame.revertLastMove();
+                this.seq -= 1;
+              }
+              for (const m of res.moves) {
+                if (m.kind === 'pass') {
+                  if (activeGame.applyOpponentPass) activeGame.applyOpponentPass();
+                } else if (activeGame.applyOpponentMove) {
+                  activeGame.applyOpponentMove(m.moveData);
+                }
+              }
+            }
             this.seq = res.seq || 0;
             this.applyClock(res);
             if (activeGame) {
               activeGame.multiplayer = true;
               activeGame.mySide = this.mySide;
               activeGame.opponentSide = this.oppSide;
-              // 同上：恢复席位后必须重算朝向（刷新页面后 multiplayer 曾为 false）
+              // 恢复席位后必须重算朝向（刷新页面后 multiplayer 曾为 false）
               if (activeGame._calcSizes) activeGame._calcSizes();
               activeGame.render();
             }
