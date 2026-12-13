@@ -522,11 +522,14 @@ class ChessGame {
     let bestMove=ordered[0], prevBest=null;
     for(let depth=1;depth<=6;depth++){
       if(Date.now()>deadline)break;
-      const limit = depth<=2 ? 20 : (depth<=4 ? 30 : ordered.length);
+      // 第一层不裁剪：_orderMoves 只看吃子价值，安静的小子着法会排到很后面，
+      // 固定 top-N 会把「立刻得子 / 唯一解」这类安静着法直接裁掉
+      const limit = depth===1 ? ordered.length : (depth<=3 ? 30 : (depth<=5 ? 40 : ordered.length));
       const ord=ordered.slice(0,limit);
       if(prevBest){
         const i=ord.indexOf(prevBest);
         if(i>0){ord.splice(i,1);ord.unshift(prevBest);}
+        else if(i<0){ord.pop();ord.unshift(prevBest);}   // 上一层最佳不在候选里 → 强制保留
       }
       let bm=ord[0],bs=-Infinity,searched=0;
       for(const m of ord){
@@ -537,7 +540,10 @@ class ChessGame {
         if(sc>bs){bs=sc;bm=m;}
         searched++;
       }
-      if(searched>0){bestMove=bm;prevBest=bm;}
+      // 只有整层搜完才采纳：被超时截断的那一轮里，_minimax 对没展开的子树直接
+      // 返回静态评估（等于「白吃子不还手」的乐观值），用它覆盖上一层结果会选出坏棋。
+      // depth 1 例外 —— 它是唯一的保底，必须采纳。
+      if(searched===ord.length || depth===1){bestMove=bm;prevBest=bm;}
     }
     return bestMove;
   }
