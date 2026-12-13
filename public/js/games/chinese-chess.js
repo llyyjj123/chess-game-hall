@@ -781,6 +781,7 @@ class ChineseChessGame {
     document.getElementById('ccDiffGroup').addEventListener('click', function(e) {
       const btn = e.target.closest('.diff-btn');
       if (!btn) return;
+      if (self.multiplayer) return;   // 联机中换难度会重开本地棋盘，破坏房间状态
       this.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       self.difficulty = parseInt(btn.dataset.diff);

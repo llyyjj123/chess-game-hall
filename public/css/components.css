@@ -127,6 +127,9 @@
 }
 .diff-btn:hover, .size-btn:hover, .mp-btn:hover { color: var(--text); background: var(--surface-3); }
 
+/* 联机对局中禁用：换难度 / 换棋盘尺寸会重开本地棋盘，破坏房间状态 */
+.diff-btn:disabled, .size-btn:disabled { opacity: .4; cursor: not-allowed; }
+
 .diff-btn.active, .size-btn.active, .mp-btn.active {
   background: var(--accent-soft);
   color: var(--accent);

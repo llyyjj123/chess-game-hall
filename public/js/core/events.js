@@ -24,6 +24,8 @@ canvas.addEventListener('click', (e) => {
 
 document.getElementById('btnNewGame').addEventListener('click', () => {
   if (!activeGame) return;
+  // 联机中重开会把 multiplayer 置 false 而 mp.roomId 仍在 → 局面错乱，直接拒绝
+  if (activeGame.multiplayer && typeof mp !== 'undefined' && mp.roomId) return;
   clearMoveLog();
   if (activeGame.newGame) activeGame.newGame();
 });

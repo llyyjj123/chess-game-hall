@@ -136,6 +136,16 @@ function updateUI() {
   const rematchBtn = document.getElementById('btnRematch');
   if (rematchBtn) rematchBtn.onclick = () => mp.requestRematch();
 
+  // 联机对局中：重开 / 悔棋 / 难度 / 棋盘尺寸都会重置本地棋盘，而 mp.roomId 仍在服务端房间里 ——
+  // newGame() 会把 multiplayer 置 false，于是本地 AI 开始替对手走子，socket 仍继续灌入对手着法，
+  // 双方局面直接错乱。与「悔棋」一致，联机时一律禁用。
+  const online = !!(activeGame.multiplayer && typeof mp !== 'undefined' && mp.roomId);
+  const newBtn = document.getElementById('btnNewGame');
+  const undoBtn = document.getElementById('btnUndo');
+  if (newBtn) newBtn.disabled = online;
+  if (undoBtn) undoBtn.disabled = online;
+  document.querySelectorAll('.diff-btn, .size-btn').forEach(b => { b.disabled = online; });
+
   // 复盘工具条状态（updateReviewUI 定义在 events.js，加载顺序在后，故做存在性判断）
   if (typeof updateReviewUI === 'function') updateReviewUI();
 }
