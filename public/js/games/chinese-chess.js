@@ -455,7 +455,18 @@ class ChineseChessGame {
     const delay = this.difficulty >= 2 ? 300 + Math.random() * 200 : 0;
     setTimeout(() => {
       if (this.gameOver) { this.aiThinking = false; updateUI(); return; }
-      const move = this._getAIMove();
+      let move;
+      try {
+        move = this._getAIMove();
+      } catch (e) {
+        // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
+        console.error('[CC] AI 思考异常，已放弃本步：', e);
+        this.aiThinking = false;
+        this.currentTurn = RED;      // 把回合还给玩家
+        updateUI();
+        this.render();
+        return;
+      }
       if (move) {
         const piece = this.board[move.fromRow][move.fromCol];
         const notation = this._getMoveNotation(move, this.board);

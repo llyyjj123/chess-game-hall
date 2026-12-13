@@ -135,6 +135,8 @@ class ChessGame {
       case IC_PAWN:
         const fwd=side===IC_WHITE?-1:1;
         const startRow=side===IC_WHITE?6:1;
+        // 兵若出现在底线（仅搜索中可能出现），不生成前进着法，避免越界读取
+        if(row+fwd<0||row+fwd>7)break;
         // Forward
         if(!b[row+fwd][col]){addMove(row+fwd,col,{pawnMove:true});if(row===startRow&&!b[row+fwd*2][col])addMove(row+fwd*2,col);}
         // Captures
@@ -231,6 +233,23 @@ class ChessGame {
       }
     }
     return { cr: nCr, ep: nEp };
+  }
+
+  // 搜索用走子：克隆棋盘 → 落子 → 吃过路兵 → 兵升变。
+  // 搜索树里必须补升变：否则兵走到底线后仍是兵，下一层为它生成着法时
+  // row+fwd 越界（b[8] / b[-1] 为 undefined），_getRawMoves 直接抛 TypeError；
+  // 而 _scheduleAI 的回调没有兜底，异常逃逸后 aiThinking 永远为 true，棋盘卡死。
+  _applySearchMove(b, m) {
+    const s = this._cloneBoard(b);
+    const piece = s[m.fromRow][m.fromCol];
+    s[m.toRow][m.toCol] = piece;
+    s[m.fromRow][m.fromCol] = null;
+    if (m.enPassant) s[m.fromRow][m.toCol] = null;
+    if (piece && piece.type === IC_PAWN) {
+      const promoRow = piece.side === IC_BLACK ? 7 : 0;
+      if (m.toRow === promoRow) s[m.toRow][m.toCol].type = IC_QUEEN;
+    }
+    return s;
   }
 
   _getLegalMoves(b, row, col, castlingRights, enPassant) {
@@ -332,8 +351,8 @@ class ChessGame {
     }
     const ord=this._orderMoves(b,all);
     // ns 为走子后的易位权/吃过路兵状态，必须逐层传递（原实现传的是根节点的值）
-    if(isMax){let me=-Infinity;for(const m of ord){const ns=this._advanceState(b,m,cr,ep);const s=this._cloneBoard(b);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;if(m.enPassant)s[m.fromRow][m.toCol]=null;me=Math.max(me,this._minimax(s,depth-1,alpha,beta,false,ns.cr,ns.ep,deadline));alpha=Math.max(alpha,me);if(beta<=alpha)break;}return me;}
-    else{let me=Infinity;for(const m of ord){const ns=this._advanceState(b,m,cr,ep);const s=this._cloneBoard(b);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;if(m.enPassant)s[m.fromRow][m.toCol]=null;me=Math.min(me,this._minimax(s,depth-1,alpha,beta,true,ns.cr,ns.ep,deadline));beta=Math.min(beta,me);if(beta<=alpha)break;}return me;}
+    if(isMax){let me=-Infinity;for(const m of ord){const ns=this._advanceState(b,m,cr,ep);const s=this._applySearchMove(b,m);me=Math.max(me,this._minimax(s,depth-1,alpha,beta,false,ns.cr,ns.ep,deadline));alpha=Math.max(alpha,me);if(beta<=alpha)break;}return me;}
+    else{let me=Infinity;for(const m of ord){const ns=this._advanceState(b,m,cr,ep);const s=this._applySearchMove(b,m);me=Math.min(me,this._minimax(s,depth-1,alpha,beta,true,ns.cr,ns.ep,deadline));beta=Math.min(beta,me);if(beta<=alpha)break;}return me;}
   }
 
   // 静态搜索：只展开吃子（含吃过路兵），直到局面平静或达到层数上限。
@@ -361,10 +380,7 @@ class ChessGame {
       this._nodes = (this._nodes || 0) + 1;
       if (deadline && (this._nodes & 63) === 0 && Date.now() > deadline) break;
       const ns = this._advanceState(b, m, cr, ep);
-      const s = this._cloneBoard(b);
-      s[m.toRow][m.toCol] = s[m.fromRow][m.fromCol];
-      s[m.fromRow][m.fromCol] = null;
-      if (m.enPassant) s[m.fromRow][m.toCol] = null;
+      const s = this._applySearchMove(b, m);
       const sc = this._quiesce(s, alpha, beta, !isMax, ns.cr, ns.ep, deadline, qdepth - 1);
       if (isMax) { if (sc > best) best = sc; if (best > alpha) alpha = best; }
       else       { if (sc < best) best = sc; if (best < beta)  beta  = best; }
@@ -386,8 +402,7 @@ class ChessGame {
     if(this.difficulty===1){
       let bm=all[0],bs=-Infinity;
       for(const m of this._orderMoves(this.board,[...all])){
-        const s=this._cloneBoard(this.board);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;
-        if(m.enPassant)s[m.fromRow][m.toCol]=null;
+        const s=this._applySearchMove(this.board,m);
         const sc=this._evaluate(s);if(sc>bs){bs=sc;bm=m;}
       }
       return bm;
@@ -397,8 +412,7 @@ class ChessGame {
       let bm=ord[0],bs=-Infinity;
       for(const m of ord){
         const ns=this._advanceState(this.board,m,cr0,ep0);
-        const s=this._cloneBoard(this.board);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;
-        if(m.enPassant)s[m.fromRow][m.toCol]=null;
+        const s=this._applySearchMove(this.board,m);
         const sc=this._minimax(s,3,-Infinity,Infinity,false,ns.cr,ns.ep);
         if(sc>bs){bs=sc;bm=m;}
       }
@@ -422,8 +436,7 @@ class ChessGame {
       for(const m of ord){
         if(Date.now()>deadline)break;
         const ns=this._advanceState(this.board,m,cr0,ep0);
-        const s=this._cloneBoard(this.board);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;
-        if(m.enPassant)s[m.fromRow][m.toCol]=null;
+        const s=this._applySearchMove(this.board,m);
         const sc=this._minimax(s,depth,-Infinity,Infinity,false,ns.cr,ns.ep,deadline);
         if(sc>bs){bs=sc;bm=m;}
         searched++;
@@ -627,7 +640,18 @@ class ChessGame {
     const delay = this.difficulty >= 2 ? 300 + Math.random() * 200 : 0;
     setTimeout(() => {
       if (this.gameOver) { this.aiThinking = false; updateUI(); return; }
-      const move = this._getAIMove();
+      let move;
+      try {
+        move = this._getAIMove();
+      } catch (e) {
+        // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
+        console.error('[IC] AI 思考异常，已放弃本步：', e);
+        this.aiThinking = false;
+        this.currentTurn = IC_WHITE;   // 把回合还给玩家
+        updateUI();
+        this.render();
+        return;
+      }
       if (move) {
         const piece = this.board[move.fromRow][move.fromCol];
         const notation = this._notation(move, this.board);

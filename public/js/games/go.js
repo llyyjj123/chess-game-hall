@@ -495,7 +495,18 @@ class GoGame {
 
     setTimeout(() => {
       if (this.gameOver) { this.aiThinking = false; updateUI(); return; }
-      const move = this._getAIMove();
+      let move;
+      try {
+        move = this._getAIMove();
+      } catch (e) {
+        // 异常兜底：aiThinking 若不复位，handleClick 会一直 return，棋盘彻底卡死
+        console.error('[GO] AI 思考异常，已放弃本步：', e);
+        this.aiThinking = false;
+        this.currentPlayer = this.humanColor;   // 把回合还给玩家
+        updateUI();
+        this.render();
+        return;
+      }
       if (move.row >= 0 && !this._isSuicide(move.row, move.col, 3 - this.humanColor)) {
         this._placeStone(move.row, move.col);
       } else {
