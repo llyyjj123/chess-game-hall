@@ -106,7 +106,10 @@ class GomokuGame {
     soundForMove({
       gameOver: this.gameOver,
       draw: r.indexOf('平局') >= 0,
-      iWon: player === this.humanColor,
+      // 联机时按我方视角判定 —— humanColor 恒为黑，联机执白会把胜负音播反
+      iWon: this.multiplayer
+        ? player === (this.mySide === 'black' ? 1 : 2)
+        : player === this.humanColor,
       captured: false,
       check: false,
     });
@@ -647,6 +650,24 @@ class GomokuGame {
     return this.currentPlayer === 1 ? '黑方落子 (你)' : '白方落子 (AI)';
   }
   getHintText() { return '点击交叉点落子 · 黑先 · 五子连珠胜'; }
+
+  // 服务端拒绝走子时回滚本地刚落的那一手（联机是「先落子再发」）
+  revertLastMove() {
+    if (this.moveHistory.length === 0) return;
+    const entry = this.moveHistory.pop();
+    this.board[entry.row][entry.col] = 0;
+    this.lastMove = this.moveHistory.length > 0
+      ? { row: this.moveHistory[this.moveHistory.length - 1].row, col: this.moveHistory[this.moveHistory.length - 1].col }
+      : null;
+    this.currentPlayer = entry.player;
+    // 落子可能已触发终局判定，一并撤销
+    this.gameOver = false;
+    this.gameResult = '';
+    this.winningCells = [];
+    this.winnerSide = null;
+    updateUI();
+    this.render();
+  }
   getCapturedHTML() { return ''; }
   // 胜方（'black' / 'white' / null）。原先靠解析 gameResult 文案推断，
   // 而文案在联机时对白方是反的，推断出的胜方自然也是错的。

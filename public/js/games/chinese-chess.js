@@ -491,6 +491,21 @@ class ChineseChessGame {
 
   // 把搜索结果落到棋盘上（原 _scheduleAI 的后半段）
   _applyAIMove(move) {
+    if (move) {
+      // 校验 Worker 返回的着法（token 已防过期结果，这里是防御性兜底）
+      const legal = this._allLegalMoves(this.board, BLACK);
+      const match = legal.find((m) => m.fromRow === move.fromRow && m.fromCol === move.fromCol
+                                     && m.toRow === move.toRow && m.toCol === move.toCol);
+      if (!match) {
+        console.warn('[CC] AI 返回非法着法，已放弃本步：', move);
+        this.aiThinking = false;
+        this.currentTurn = RED;
+        updateUI();
+        this.render();
+        return;
+      }
+      move = match;
+    }
     if (!move) {
       this.aiThinking = false;
       const allMoves = this._allLegalMoves(this.board, BLACK);
@@ -837,6 +852,22 @@ class ChineseChessGame {
     return this.currentTurn === RED ? '红方走棋' : '黑方走棋';
   }
   getHintText() { return '点击己方棋子选中 · 点击目标位置走棋 · Esc取消'; }
+
+  // 服务端拒绝走子时回滚本地刚落的那一手（联机是「先落子再发」）——
+  // 不回滚的话棋盘永久多一手，下一次 hash-check 必然判不一致终止对局。
+  revertLastMove() {
+    if (this.moveHistory.length === 0) return;
+    const e = this.moveHistory.pop();
+    this.board = e.boardBefore;
+    if (e.captured) { (e.captured.side === RED ? this.capturedByBlack : this.capturedByRed).pop(); }
+    if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length);
+    this.lastMove = this.moveHistory.length > 0 ? this.moveHistory[this.moveHistory.length - 1].move : null;
+    this.currentTurn = this.moveHistory.length % 2 === 0 ? RED : BLACK;
+    this.selectedPiece = null;
+    this.validMoves = [];
+    updateUI();
+    this.render();
+  }
   // 胜方（'red' / 'black' / null），供再来一局时服务端判定谁先手
   getWinnerSide() { return this.gameOver ? (this.winnerSide || null) : null; }
   // 切走棋种时必须取消在途搜索：否则结果回来会画到新棋种的画布上

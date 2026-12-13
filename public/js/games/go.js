@@ -223,15 +223,16 @@ class GoGame {
     this.passCount++;
     updateMoveLog(this.currentPlayer === 1 ? '● 停着' : '○ 停着');
 
+    // 必须先通知对手再判终局：原实现 sendPass 在下面的分支之后，
+    // 「我这一手造成终局」时对手收不到停着，会永远停在「白方落子」
+    if (this.multiplayer) mp.sendPass();
+
     if (this.passCount >= 2) {
       this._endGame();
       return;
     }
 
     this.currentPlayer = 3 - this.currentPlayer;
-    if (this.multiplayer) {
-      mp.sendPass();
-    }
     updateUI();
     this.render();
 
@@ -342,7 +343,7 @@ class GoGame {
     }
 
     // Score each position
-    let bestScore = -Infinity, bestMove = positions[0];
+    let bestScore = -Infinity, bestMove = null;
     for (const {r, c} of positions) {
       // Skip ko
       if (this.koPoint && this.koPoint.row === r && this.koPoint.col === c) continue;
@@ -449,7 +450,9 @@ class GoGame {
       }
     }
 
-    return { row: bestMove.r, col: bestMove.c };
+    // 全部候选都被过滤（全是劫点或自杀点）时返回 null，让 AI 停着 ——
+    // 原实现返回未校验的 positions[0]，可能正好是劫点或越界点
+    return bestMove ? { row: bestMove.r, col: bestMove.c } : null;
   }
 
   _countLiberties(b, r, c, player) {
@@ -532,7 +535,15 @@ class GoGame {
 
   // 把搜索结果落到棋盘上（原 _scheduleAI 的后半段）
   _applyAIMove(move) {
-    if (move && move.row >= 0 && !this._isSuicide(move.row, move.col, 3 - this.humanColor)) {
+    // 校验 Worker 返回的着法：越界 / 占位 / 劫点 / 自杀一律不落，改为停着。
+    // 原实现只校验 row>=0 与自杀，col 越界会静默写数组属性（历史多一步而棋盘不变）。
+    const bs = this.boardSize;
+    const ok = !!move
+      && move.row >= 0 && move.row < bs && move.col >= 0 && move.col < bs
+      && this.board[move.row][move.col] === 0
+      && !(this.koPoint && this.koPoint.row === move.row && this.koPoint.col === move.col)
+      && !this._isSuicide(move.row, move.col, 3 - this.humanColor);
+    if (ok) {
       this._placeStone(move.row, move.col);
     } else {
       this.passCount++;
@@ -809,6 +820,27 @@ class GoGame {
     return this.currentPlayer === 1 ? '黑方落子' : '白方落子 (AI)';
   }
   getHintText() { return `点击交叉点落子 · 黑先 · 两次停着终局 · 白贴6.5目`; }
+
+  // 服务端拒绝走子时回滚本地刚落的那一手（联机是「先落子再发」）
+  revertLastMove() {
+    if (this.moveHistory.length === 0) return;
+    const entry = this.moveHistory.pop();
+    this.board = entry.boardBefore;
+    this.koPoint = entry.koPointBefore;
+    this.blackPrisoners = entry.blackPrisonersBefore;
+    this.whitePrisoners = entry.whitePrisonersBefore;
+    this.passCount = entry.passCountBefore;
+    this.lastMove = this.moveHistory.length > 0
+      ? { row: this.moveHistory[this.moveHistory.length - 1].row, col: this.moveHistory[this.moveHistory.length - 1].col }
+      : null;
+    this.currentPlayer = entry.player;
+    this.gameOver = false;
+    this.gameResult = '';
+    this.winnerSide = null;
+    this._updatePrisonerDisplay();
+    updateUI();
+    this.render();
+  }
   getCapturedHTML() { return ''; }
   // 胜方（'black' / 'white' / null），供再来一局时服务端判定谁先手
   getWinnerSide() { return this.gameOver ? (this.winnerSide || null) : null; }

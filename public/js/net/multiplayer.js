@@ -51,6 +51,7 @@ class MultiplayerManager {
     this.clockOffset = 0;
     this.offline = false;
     this.rejected = null;
+    this._pendingAction = null;
     this._ticker = null;
   }
 
@@ -118,7 +119,12 @@ class MultiplayerManager {
     });
 
     // 服务端回执：同步时钟与回合
-    this.socket.on('move-ack', (p) => { this.applyClock(p); this._lastRejected = null; updateMPPanel(); });
+    this.socket.on('move-ack', (p) => {
+      this.applyClock(p);
+      this._lastRejected = null;
+      this._pendingAction = null;   // 被接受，本地那一手不用回滚
+      updateMPPanel();
+    });
 
     // 走子被服务端拒绝。原先只往控制台打一行日志，玩家看不到任何反馈，
     // 表现为「点了没反应」—— 这里改成明确提示（同一原因只提示一次，避免刷屏）。
@@ -128,6 +134,12 @@ class MultiplayerManager {
       // 否则本地 seq 永久超前，之后每一步都会被判 bad-seq，只能退房。
       if (typeof seq === 'number') this.seq = seq;
       console.warn('[MP] move rejected:', reason, '→ seq =', this.seq);
+      // 本地是「先落子再发」，被拒后必须把刚落的那一手撤掉 ——
+      // 否则棋盘永久多一手，下一次 hash-check 必然判不一致终止对局。
+      if (this._pendingAction === 'move' && activeGame && activeGame.revertLastMove) {
+        activeGame.revertLastMove();
+      }
+      this._pendingAction = null;
       if (this._lastRejected !== reason) {
         this._lastRejected = reason;
         const msg = reason === 'not-your-turn' ? '还没轮到你走棋'
@@ -312,12 +324,14 @@ class MultiplayerManager {
   sendMove(moveData) {
     if (!this.roomId || !this.socket) return;
     this.seq += 1;
+    this._pendingAction = 'move';   // 被拒时据此回滚本地已落的那一手
     this.socket.emit('move', { roomId: this.roomId, moveData, seq: this.seq });
   }
 
   sendPass() {
     if (!this.roomId || !this.socket) return;
     this.seq += 1;
+    this._pendingAction = 'pass';
     this.socket.emit('pass', { roomId: this.roomId, seq: this.seq });
   }
 
