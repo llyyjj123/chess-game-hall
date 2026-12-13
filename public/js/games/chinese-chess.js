@@ -640,6 +640,8 @@ class ChineseChessGame {
 
   newGame() {
     clearMoveLog();   // 切难度 / 重赛 / 离开房间都会走到这里，棋谱必须一起清
+    this._reviewLive = null;   // 复盘状态必须一并清掉，否则 _reviewLive 还指着旧局面
+    this._reviewPly = null;
     this.board = this._createBoard();
     this.currentTurn = RED; this.selectedPiece = null; this.validMoves = [];
     this.moveHistory = []; this._posKeys = []; this.capturedByRed = []; this.capturedByBlack = [];

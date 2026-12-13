@@ -470,6 +470,8 @@ class GomokuGame {
 
   newGame() {
     clearMoveLog();   // 切难度 / 重赛 / 离开房间都会走到这里，棋谱必须一起清
+    this._reviewLive = null;   // 复盘状态必须一并清掉，否则 _reviewLive 还指着旧局面
+    this._reviewPly = null;
     this.board = Array.from({length: this.gkSize}, () => Array(this.gkSize).fill(0));
     this.currentPlayer = 1; this.moveHistory = []; this.gameOver = false; this.gameResult = '';
     this.aiThinking = false; this.lastMove = null; this.winningCells = []; this.statusDotClass = 'white';

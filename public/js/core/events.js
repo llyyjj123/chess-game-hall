@@ -70,6 +70,10 @@ console.log('   快捷键: N=新游戏 U=悔棋 Esc=取消');
 function reviewStep(delta) {
   if (!activeGame || !activeGame.moveHistory) return;
   if (activeGame.aiThinking) return;            // AI 思考中不进入，避免局面被中途改写
+  // 联机对局中禁止复盘：复盘会把 this.board 指向历史局面，此时
+  // 1) 对手落子会被套用到错误局面（applyOpponentMove 读的就是 this.board）→ 双方失步；
+  // 2) 服务端下发的 hash-check 会用历史局面算指纹 → 直接判「局面不一致」终止对局。
+  if (activeGame.multiplayer) return;
   const n = activeGame.moveHistory.length;
   if (n === 0) return;
   if (!activeGame.reviewing) {
@@ -98,7 +102,9 @@ function updateReviewUI() {
   } else {
     pos.textContent = '实时';
     pos.classList.remove('active');
-    prev.disabled = n === 0;
+    // 联机对局中禁用复盘入口（见 reviewStep 的说明）
+    const online = !!(activeGame.multiplayer && typeof mp !== 'undefined' && mp.roomId);
+    prev.disabled = n === 0 || online;
     next.disabled = true;
   }
 }
