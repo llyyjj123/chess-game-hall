@@ -57,6 +57,7 @@ class ChineseChessGame {
     this.mySide = null;
     this.opponentSide = null;
     this._calcSizes();
+    this._trackPosition();   // 初始局面也要入表，否则三次重复 / 长将会晚一手才判
     this.render();
     updateUI();
   }
@@ -250,15 +251,21 @@ class ChineseChessGame {
     if (!piece) return '';
     const side = piece.side;
     const name = ccPieceChar(piece.type, side, true);
-    let fromCol, toCol;
-    if (side === RED) { fromCol = 9 - move.fromCol; toCol = 9 - move.toCol; }
-    else { fromCol = move.fromCol + 1; toCol = move.toCol + 1; }
+    const CN = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    const num = (n) => (side === RED ? CN[n] : String(n));   // 红方用中文数字，黑方用阿拉伯数字
+    // 红方纵线从右到左记一到九；黑方从左到右记 1~9
+    const fromCol = side === RED ? 9 - move.fromCol : move.fromCol + 1;
+    const toCol = side === RED ? 9 - move.toCol : move.toCol + 1;
     const dRow = move.toRow - move.fromRow;
     const dCol = move.toCol - move.fromCol;
-    let dir;
-    if (dCol !== 0) { dir = '平'; }
-    else { dir = side === RED ? (dRow < 0 ? '进' : '退') : (dRow > 0 ? '进' : '退'); }
-    return `${name}${fromCol}${dir}${toCol}`;
+    const forward = side === RED ? dRow < 0 : dRow > 0;
+    // 原实现一律按「dCol !== 0 就是平」处理，导致：
+    //   纵走把目标纵线当成步数（车 9 进 9，应为 车九进四）、
+    //   马/象/士的斜走被记成平走（马 7 平 8，应为 马七进八）。
+    if (dRow === 0) return `${name}${num(fromCol)}平${num(toCol)}`;               // 横走：平 + 目标纵线
+    const dir = forward ? '进' : '退';
+    if (dCol === 0) return `${name}${num(fromCol)}${dir}${num(Math.abs(dRow))}`; // 纵走：进/退 + 步数
+    return `${name}${num(fromCol)}${dir}${num(toCol)}`;                          // 斜走（马/象/士）：进/退 + 目标纵线
   }
 
   _evaluate(b, side) {
@@ -666,6 +673,7 @@ class ChineseChessGame {
     AIEngine.cancel();
     this.multiplayer = false; this.mySide = null; this.opponentSide = null;
     this._calcSizes();
+    this._trackPosition();   // 初始局面也要入表（见 init）
     currentRenderFn = () => this.render();
     this.render();
     updateUI();
@@ -681,8 +689,9 @@ class ChineseChessGame {
       this.board = e.boardBefore;
       if (e.captured) { (e.captured.side === RED ? this.capturedByBlack : this.capturedByRed).pop(); }
     }
-    // 局面指纹与着法历史一一对应，必须一起回滚 —— 否则会误判长将 / 三次重复
-    if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length);
+    // 局面指纹与着法历史一一对应（初始局面占 1 条），必须一起回滚 ——
+    // 否则会误判长将 / 三次重复
+    if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length + 1);
     this.lastMove = this.moveHistory.length > 0 ? this.moveHistory[this.moveHistory.length - 1].move : null;
     this.currentTurn = this.moveHistory.length % 2 === 0 ? RED : BLACK;
     this.clearSelection();
@@ -860,7 +869,7 @@ class ChineseChessGame {
     const e = this.moveHistory.pop();
     this.board = e.boardBefore;
     if (e.captured) { (e.captured.side === RED ? this.capturedByBlack : this.capturedByRed).pop(); }
-    if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length);
+    if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length + 1);
     this.lastMove = this.moveHistory.length > 0 ? this.moveHistory[this.moveHistory.length - 1].move : null;
     this.currentTurn = this.moveHistory.length % 2 === 0 ? RED : BLACK;
     this.selectedPiece = null;

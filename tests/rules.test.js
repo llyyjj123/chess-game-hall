@@ -102,6 +102,27 @@ test('象棋：认输后胜方为对方', () => {
   assert.equal(cc.getWinnerSide(), 'black'); // 单机时电脑执黑
 });
 
+test('象棋：记谱 —— 纵走记步数、斜走记目标纵线、红方用中文数字（回归）', () => {
+  cc.init();
+  clearBoard(cc, 10, 9);
+  cc.board[9][4] = { type: CC_KING, side: RED };
+  cc.board[0][3] = { type: CC_KING, side: BLACK };
+  cc.board[9][0] = { type: CC_ROOK, side: RED };
+  cc.board[9][1] = { type: CC_HORSE, side: RED };
+
+  // 纵走 4 步 → 车九进四（原实现会记成「车 9 进 9」）
+  assert.equal(cc._getMoveNotation({ fromRow: 9, fromCol: 0, toRow: 5, toCol: 0 }, cc.board), '车九进四');
+  // 横走 → 车九平五
+  assert.equal(cc._getMoveNotation({ fromRow: 9, fromCol: 0, toRow: 9, toCol: 4 }, cc.board), '车九平五');
+  // 马斜走 → 马八进七（原实现会记成「马 7 平 8」）
+  assert.equal(cc._getMoveNotation({ fromRow: 9, fromCol: 1, toRow: 7, toCol: 2 }, cc.board), '马八进七');
+});
+
+test('象棋：初始局面入指纹表（回归）', () => {
+  cc.init();
+  assert.equal(cc._posKeys.length, 1, '初始局面应占一条指纹，否则三次重复会晚一手才判');
+});
+
 test('象棋：悔棋回滚局面指纹并返回实际撤销步数（回归）', () => {
   cc.init();
   // 手工走两手（直接驱动规则层，避开异步 AI）
@@ -121,11 +142,11 @@ test('象棋：悔棋回滚局面指纹并返回实际撤销步数（回归）',
   cc.currentTurn = RED;
   cc._checkGameEnd(BLACK); // 记录第 2 个局面指纹
 
-  assert.equal(cc._posKeys.length, 2);
+  assert.equal(cc._posKeys.length, 3, '初始局面 + 两手');
   const undone = cc.undo(); // 轮到红 → 一次撤 2 步
   assert.equal(undone, 2, '应返回实际撤销步数');
   assert.equal(cc.moveHistory.length, 0);
-  assert.equal(cc._posKeys.length, 0, '指纹必须与历史一起回滚，否则会误判长将 / 三次重复');
+  assert.equal(cc._posKeys.length, 1, '指纹必须与历史一起回滚（只剩初始局面），否则会误判长将 / 三次重复');
 });
 
 /* ───────────────────────── 国际象棋 ───────────────────────── */

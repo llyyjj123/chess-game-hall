@@ -380,13 +380,15 @@ class ChessGame {
     const tCol=String.fromCharCode(97+move.toCol);
     const tRow=8-move.toRow;
     const name=piece.type===IC_PAWN?'':['N','B','R','Q','K'][piece.type-1];
-    const cap=board[move.toRow][move.toCol]?'x':'';
+    // 吃过路兵的终点是空格，必须单独算吃子；兵吃子要带上起始纵线（exd5）
+    const cap=(board[move.toRow][move.toCol]||move.enPassant)?'x':'';
+    const fromFile=(piece.type===IC_PAWN&&cap)?String.fromCharCode(97+move.fromCol):'';
     let extra='';
     if(move.castle)extra=move.castle==='K'?'O-O':'O-O-O';
     if(move.promotion)extra='='+move.promotion;
     if(move.enPassant)extra=' e.p.';
     if(move.castle)return extra;
-    return `${name}${cap}${tCol}${tRow}${extra}`;
+    return `${name}${fromFile}${cap}${tCol}${tRow}${extra}`;
   }
 
   // ── AI ──

@@ -217,11 +217,26 @@ class GoGame {
     return count;
   }
 
+  // 停着入历史 + 计数 + 记棋谱。
+  // 必须入历史：悔棋固定弹 2 条，不记录的话会弹错条目（把对手的两手都撤掉，
+  // 自己的停着被遗忘）→ 棋盘、棋谱与对手认知全部错位。
+  _recordPass() {
+    this.moveHistory.push({
+      pass: true, row: -1, col: -1, player: this.currentPlayer,
+      boardBefore: this.board.map((row) => row.slice()),
+      koPointBefore: this.koPoint ? { ...this.koPoint } : null,
+      blackPrisonersBefore: this.blackPrisoners,
+      whitePrisonersBefore: this.whitePrisoners,
+      passCountBefore: this.passCount,
+    });
+    this.passCount++;
+    updateMoveLog(this.currentPlayer === 1 ? '● 停着' : '○ 停着');
+  }
+
   pass() {
     if (this.gameOver || this.aiThinking) return;
     if (this.multiplayer && this.currentPlayer !== (this.mySide === 'black' ? 1 : 2)) return;
-    this.passCount++;
-    updateMoveLog(this.currentPlayer === 1 ? '● 停着' : '○ 停着');
+    this._recordPass();
 
     // 必须先通知对手再判终局：原实现 sendPass 在下面的分支之后，
     // 「我这一手造成终局」时对手收不到停着，会永远停在「白方落子」
@@ -592,14 +607,21 @@ class GoGame {
       this.whitePrisoners = entry.whitePrisonersBefore;
       this.passCount = entry.passCountBefore;
     }
-    this.lastMove = this.moveHistory.length > 0
-      ? { row: this.moveHistory[this.moveHistory.length - 1].row, col: this.moveHistory[this.moveHistory.length - 1].col }
-      : null;
+    this.lastMove = this._lastMoveOf();
     this.currentPlayer = this.humanColor;
     this._updatePrisonerDisplay();
     updateUI();
     this.render();
     return 2;
+  }
+
+  // 最后一手非停着的落子（停着没有落点，不能拿来渲染 lastMove）
+  _lastMoveOf() {
+    for (let i = this.moveHistory.length - 1; i >= 0; i--) {
+      const e = this.moveHistory[i];
+      if (!e.pass) return { row: e.row, col: e.col };
+    }
+    return null;
   }
 
   applyOpponentMove(data) {
@@ -623,8 +645,7 @@ class GoGame {
     if (this.gameOver) return;
     const oppNum = this.mySide === 'black' ? 2 : 1;
     this.currentPlayer = oppNum;
-    this.passCount++;
-    updateMoveLog(this.currentPlayer === 1 ? '● 停着' : '○ 停着');
+    this._recordPass();
     if (this.passCount >= 2) {
       this._endGame();
       return;
@@ -830,9 +851,7 @@ class GoGame {
     this.blackPrisoners = entry.blackPrisonersBefore;
     this.whitePrisoners = entry.whitePrisonersBefore;
     this.passCount = entry.passCountBefore;
-    this.lastMove = this.moveHistory.length > 0
-      ? { row: this.moveHistory[this.moveHistory.length - 1].row, col: this.moveHistory[this.moveHistory.length - 1].col }
-      : null;
+    this.lastMove = this._lastMoveOf();
     this.currentPlayer = entry.player;
     this.gameOver = false;
     this.gameResult = '';
