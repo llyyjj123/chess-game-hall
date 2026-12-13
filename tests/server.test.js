@@ -53,6 +53,21 @@ function never(sock, ev, ms = 500) {
 
 const emit = (sock, ev, payload) => new Promise((res) => sock.emit(ev, payload, res));
 
+// 轮询直到端口可连
+async function waitForPort(port, timeoutMs = 12000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const ok = await new Promise((res) => {
+      const s = net.connect(port, '127.0.0.1');
+      s.on('connect', () => { s.destroy(); res(true); });
+      s.on('error', () => res(false));
+    });
+    if (ok) return true;
+    if (Date.now() > deadline) throw new Error(`端口 ${port} 未在 ${timeoutMs}ms 内就绪`);
+    await wait(200);
+  }
+}
+
 before(async () => {
   PORT = await freePort();
   server = spawn(process.execPath, ['server.js'], {
@@ -238,5 +253,32 @@ test('正常终局：胜者 = 最后落子方', async () => {
   } finally {
     A.close();
     B.close();
+  }
+});
+
+test('超时：一方不出子，服务端到点自动判负（回归）', async () => {
+  // 单独起一个 TURN_MS 很短的服务：原先只有「有人走子」才结算超时，
+  // 一方挂机不出子时对局会永远挂着。
+  const port = await freePort();
+  const srv = spawn(process.execPath, ['server.js'], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(port), TURN_MS: '1500' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const A = io(`http://127.0.0.1:${port}`, { transports: ['websocket'] });
+  const B = io(`http://127.0.0.1:${port}`, { transports: ['websocket'] });
+  try {
+    await waitForPort(port);
+    await wait(300);
+    const created = await emit(A, 'create-room', { gameType: 'gomoku', playerId: 'tA' });
+    await emit(B, 'join-room', { roomId: created.roomId, gameType: 'gomoku', playerId: 'tB' });
+
+    // 双方都不走子 → 先手（黑）超时，定时器在 1500+500ms 后触发
+    const fall = await once(B, 'flag-fall', 8000);
+    assert.equal(fall.side, 'black', '先手方超时判负');
+  } finally {
+    A.close();
+    B.close();
+    srv.kill();
   }
 });

@@ -79,7 +79,7 @@ const PORT = process.env.PORT || 3000;
 const WAITING_TTL_MS   = 5 * 60 * 1000;   // 等待中的房间多久回收
 const FINISHED_TTL_MS  = 10 * 60 * 1000;  // 已结束的房间多久回收
 const RECONNECT_MS     = 30 * 1000;       // 断线重连宽限期
-const TURN_MS          = 10 * 60 * 1000;  // 每方基础用时（10 分钟包干）
+const TURN_MS          = Number(process.env.TURN_MS) || 10 * 60 * 1000;  // 每方基础用时（10 分钟包干）
 const MAX_ROOMS        = 1000;            // 全服房间上限
 const MAX_ROOMS_PER_IP = 5;               // 单 IP 建房上限
 
@@ -145,6 +145,30 @@ function clockPayload(room) {
   };
 }
 
+// 当前回合的超时定时器。
+// 原实现只在「有人走子」时才结算超时 —— 一方挂机不出子，另一方就永远走不了子，
+// 而房间是 playing 状态不会被 TTL 回收，对局会一直挂着。
+// 这里给每个回合挂一个定时器，到点直接判负（留 0.5s 余量，避免和最后一刻的走子打架）。
+function armTurnTimer(roomId) {
+  const room = rooms.get(roomId);
+  if (!room) return;
+  if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
+  if (room.status !== 'playing' || !room.clock) return;
+  const left = room.clock[room.turn];
+  if (typeof left !== 'number' || left <= 0) return;
+  room.turnTimer = setTimeout(() => {
+    const r = rooms.get(roomId);
+    if (!r || r.status !== 'playing') return;
+    r.turnTimer = null;
+    r.status = 'finished';
+    r.winnerKnown = true;
+    r.winner = otherSideOf(r, r.turn);
+    r.pendingDraw = null;
+    console.log(`[room] ${roomId} ${r.turn} 超时判负`);
+    io.to(roomId).emit('flag-fall', { side: r.turn });
+  }, left + 500);
+}
+
 // 扣掉本回合已用时间；返回 true 表示该方已超时
 function consumeClock(room, side) {
   const now = Date.now();
@@ -164,6 +188,7 @@ function destroyRoom(roomId, reason) {
   const room = rooms.get(roomId);
   if (!room) return;
   if (room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null; }
+  if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
   rooms.delete(roomId);
   if (room.ip) {
     const n = (roomsByIp.get(room.ip) || 1) - 1;
@@ -224,6 +249,7 @@ io.on('connection', (socket) => {
       winnerKnown: false,    // 服务端是否已确定终局胜负（认输 / 超时 / 和棋 / 局面不一致）
       winner: null,          // winnerKnown 为 true 时的胜方，和棋为 null
       pendingDraw: null,     // 提出和棋的一方（'host' / 'joiner'），无提议时为 null
+      turnTimer: null,       // 当前回合的超时定时器
     };
     rooms.set(roomId, room);
     socket.join(roomId);
@@ -252,6 +278,7 @@ io.on('connection', (socket) => {
     room.winner = null;
     room.pendingDraw = null;
     resetClocks(room);
+    armTurnTimer(roomId);
 
     socket.join(roomId);
     socket.data.roomId = roomId;
@@ -327,6 +354,7 @@ io.on('connection', (socket) => {
     room.lastMover = mySide;
     room.hashes = null;
     room.pendingDraw = null;                              // 有人落子，之前的和棋提议自动作废
+    armTurnTimer(roomId);
 
     socket.to(roomId).emit('opponent-move', { moveData, seq });
     socket.emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt });
@@ -364,6 +392,7 @@ io.on('connection', (socket) => {
     room.lastMover = mySide;
     room.hashes = null;
     room.pendingDraw = null;
+    armTurnTimer(roomId);
     socket.to(roomId).emit('opponent-pass');
     io.to(roomId).emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt });
   });
@@ -474,6 +503,7 @@ io.on('connection', (socket) => {
     room.winner = null;
     room.pendingDraw = null;
     resetClocks(room);
+    armTurnTimer(roomId);
 
     const payload = Object.assign({
       hostSide: room.host.side,
