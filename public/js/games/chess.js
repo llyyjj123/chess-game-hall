@@ -252,6 +252,60 @@ class ChessGame {
     return s;
   }
 
+  // 唯一的走子落地实现：克隆棋盘 → 吃过路兵 → 移动 → 升变 → 易位，
+  // 并同步更新易位权与吃过路兵目标格。
+  // 人类走子 / AI 走子 / 联机对手走子三条路径必须共用 ——
+  // 此前 AI 分支既不更新易位权（走王或车后仍可非法二次易位），
+  // 也不移动易位时的车（盘面直接错乱），历史记录里还缺 oldCastling 导致悔棋无法还原。
+  _applyMove(move, piece) {
+    const boardBefore = this._cloneBoard(this.board);
+    const oldCastling = { ...this.castlingRights };
+    const oldEnPassant = this.enPassantTarget;
+
+    this.enPassantTarget = null;
+    if (piece.type === IC_PAWN && Math.abs(move.toRow - move.fromRow) === 2) {
+      this.enPassantTarget = { row: (move.fromRow + move.toRow) / 2, col: move.fromCol };
+    }
+    if (piece.type === IC_KING) {
+      if (piece.side === IC_WHITE) { this.castlingRights.wK = false; this.castlingRights.wQ = false; }
+      else { this.castlingRights.bK = false; this.castlingRights.bQ = false; }
+    }
+    if (piece.type === IC_ROOK) {
+      if (piece.side === IC_WHITE && move.fromRow === 7) {
+        if (move.fromCol === 0) this.castlingRights.wQ = false;
+        if (move.fromCol === 7) this.castlingRights.wK = false;
+      }
+      if (piece.side === IC_BLACK && move.fromRow === 0) {
+        if (move.fromCol === 0) this.castlingRights.bQ = false;
+        if (move.fromCol === 7) this.castlingRights.bK = false;
+      }
+    }
+
+    let captured = this.board[move.toRow][move.toCol];
+    const nb = this._cloneBoard(this.board);
+    if (move.enPassant) {
+      captured = nb[move.fromRow][move.toCol];
+      nb[move.fromRow][move.toCol] = null;
+    }
+    nb[move.toRow][move.toCol] = nb[move.fromRow][move.fromCol];
+    nb[move.fromRow][move.fromCol] = null;
+    if (move.promotion) {
+      const promoMap = { Q: IC_QUEEN, R: IC_ROOK, B: IC_BISHOP, N: IC_KNIGHT };
+      nb[move.toRow][move.toCol].type = promoMap[move.promotion];
+    } else if (piece.type === IC_PAWN) {
+      const promoRow = piece.side === IC_BLACK ? 7 : 0;
+      if (move.toRow === promoRow) nb[move.toRow][move.toCol].type = IC_QUEEN;
+    }
+    if (move.castle) {
+      const rkRow = move.toRow;
+      if (move.castle === 'K') { nb[rkRow][5] = nb[rkRow][7]; nb[rkRow][7] = null; }
+      else { nb[rkRow][3] = nb[rkRow][0]; nb[rkRow][0] = null; }
+    }
+
+    this.board = nb;
+    return { boardBefore, captured, oldCastling, oldEnPassant };
+  }
+
   _getLegalMoves(b, row, col, castlingRights, enPassant) {
     const piece=b[row][col];if(!piece)return[];
     const raw=this._getRawMoves(b,row,col,castlingRights,enPassant),legal=[];
@@ -513,48 +567,7 @@ class ChessGame {
 
   _doExecuteMove(move, piece, pieceCh, pieceClr, notation) {
     // ★ 模仿五子棋简单模式
-    const boardBefore = this._cloneBoard(this.board);
-    const oldCastling = {...this.castlingRights};
-    const oldEnPassant = this.enPassantTarget;
-
-    this.enPassantTarget = null;
-    if (piece.type === IC_PAWN && Math.abs(move.toRow - move.fromRow) === 2) {
-      this.enPassantTarget = { row: (move.fromRow + move.toRow) / 2, col: move.fromCol };
-    }
-    if (piece.type === IC_KING) {
-      if (piece.side === IC_WHITE) { this.castlingRights.wK = false; this.castlingRights.wQ = false; }
-      else { this.castlingRights.bK = false; this.castlingRights.bQ = false; }
-    }
-    if (piece.type === IC_ROOK) {
-      if (piece.side === IC_WHITE && move.fromRow === 7) {
-        if (move.fromCol === 0) this.castlingRights.wQ = false;
-        if (move.fromCol === 7) this.castlingRights.wK = false;
-      }
-      if (piece.side === IC_BLACK && move.fromRow === 0) {
-        if (move.fromCol === 0) this.castlingRights.bQ = false;
-        if (move.fromCol === 7) this.castlingRights.bK = false;
-      }
-    }
-
-    let captured = this.board[move.toRow][move.toCol];
-    const nb = this._cloneBoard(this.board);
-    if (move.enPassant) {
-      captured = nb[move.fromRow][move.toCol];
-      nb[move.fromRow][move.toCol] = null;
-    }
-    nb[move.toRow][move.toCol] = nb[move.fromRow][move.fromCol];
-    nb[move.fromRow][move.fromCol] = null;
-    if (move.promotion) {
-      const promoMap = { Q: IC_QUEEN, R: IC_ROOK, B: IC_BISHOP, N: IC_KNIGHT };
-      nb[move.toRow][move.toCol].type = promoMap[move.promotion];
-    }
-    if (move.castle) {
-      const rkRow = move.toRow;
-      if (move.castle === 'K') { nb[rkRow][5] = nb[rkRow][7]; nb[rkRow][7] = null; }
-      else { nb[rkRow][3] = nb[rkRow][0]; nb[rkRow][0] = null; }
-    }
-
-    this.board = nb;
+    const { boardBefore, captured, oldCastling, oldEnPassant } = this._applyMove(move, piece);
     if (captured) {
       if (this.currentTurn === IC_WHITE) this.capturedByWhite.push(captured);
       else this.capturedByBlack.push(captured);
@@ -659,27 +672,9 @@ class ChessGame {
         const to = getBoardXY(move.toRow, move.toCol);
         animatePulse(from.x, from.y, 'rgba(120,200,255,0.8)', this.pieceR, 400);
         setTimeout(() => animatePulse(to.x, to.y, 'rgba(120,200,255,0.9)', this.pieceR, 500), 400);
-        const boardBefore = this._cloneBoard(this.board);
-        const oldEnPassant = this.enPassantTarget;
-        this.enPassantTarget = null;
-        if (piece.type === IC_PAWN && Math.abs(move.toRow - move.fromRow) === 2) {
-          this.enPassantTarget = { row: (move.fromRow + move.toRow) / 2, col: move.fromCol };
-        }
-        let captured = this.board[move.toRow][move.toCol];
-        const nb = this._cloneBoard(this.board);
-        if (move.enPassant) {
-          captured = nb[move.fromRow][move.toCol];
-          nb[move.fromRow][move.toCol] = null;
-        }
-        nb[move.toRow][move.toCol] = nb[move.fromRow][move.fromCol];
-        nb[move.fromRow][move.fromCol] = null;
-        const promoRow = piece.side === IC_BLACK ? 7 : 0;
-        if (piece.type === IC_PAWN && move.toRow === promoRow) {
-          nb[move.toRow][move.toCol].type = IC_QUEEN;
-        }
-        this.board = nb;
+        const { boardBefore, captured, oldCastling, oldEnPassant } = this._applyMove(move, piece);
         if (captured) this.capturedByBlack.push(captured);
-        this.moveHistory.push({ move, captured, boardBefore, oldEnPassant });
+        this.moveHistory.push({ move, captured, boardBefore, oldCastling, oldEnPassant });
         this.lastMove = move;
         this.currentTurn = IC_WHITE;
         this.aiThinking = false;
@@ -729,49 +724,12 @@ class ChessGame {
     if (data.promotion) match.promotion = data.promotion;
     const piece = this.board[match.fromRow][match.fromCol];
     const notation = this._notation(match, this.board);
-    const boardBefore = this._cloneBoard(this.board);
-    const oldEnPassant = this.enPassantTarget;
-    this.enPassantTarget = null;
-    if (piece.type === IC_PAWN && Math.abs(match.toRow - match.fromRow) === 2) {
-      this.enPassantTarget = { row: (match.fromRow + match.toRow) / 2, col: match.fromCol };
-    }
-    if (piece.type === IC_KING) {
-      if (piece.side === IC_WHITE) { this.castlingRights.wK = false; this.castlingRights.wQ = false; }
-      else { this.castlingRights.bK = false; this.castlingRights.bQ = false; }
-    }
-    if (piece.type === IC_ROOK) {
-      if (piece.side === IC_WHITE && match.fromRow === 7) {
-        if (match.fromCol === 0) this.castlingRights.wQ = false;
-        if (match.fromCol === 7) this.castlingRights.wK = false;
-      }
-      if (piece.side === IC_BLACK && match.fromRow === 0) {
-        if (match.fromCol === 0) this.castlingRights.bQ = false;
-        if (match.fromCol === 7) this.castlingRights.bK = false;
-      }
-    }
-    let captured = this.board[match.toRow][match.toCol];
-    const nb = this._cloneBoard(this.board);
-    if (match.enPassant) {
-      captured = nb[match.fromRow][match.toCol];
-      nb[match.fromRow][match.toCol] = null;
-    }
-    nb[match.toRow][match.toCol] = nb[match.fromRow][match.fromCol];
-    nb[match.fromRow][match.fromCol] = null;
-    const promoRow = piece.side === IC_BLACK ? 7 : 0;
-    if (piece.type === IC_PAWN && match.toRow === promoRow) {
-      nb[match.toRow][match.toCol].type = match.promotion ? { Q: IC_QUEEN, R: IC_ROOK, B: IC_BISHOP, N: IC_KNIGHT }[match.promotion] : IC_QUEEN;
-    }
-    if (match.castle) {
-      const rkRow = match.toRow;
-      if (match.castle === 'K') { nb[rkRow][5] = nb[rkRow][7]; nb[rkRow][7] = null; }
-      else { nb[rkRow][3] = nb[rkRow][0]; nb[rkRow][0] = null; }
-    }
-    this.board = nb;
+    const { boardBefore, captured, oldCastling, oldEnPassant } = this._applyMove(match, piece);
     if (captured) {
       if (this.currentTurn === IC_WHITE) this.capturedByWhite.push(captured);
       else this.capturedByBlack.push(captured);
     }
-    this.moveHistory.push({ move: match, captured, boardBefore, oldEnPassant });
+    this.moveHistory.push({ move: match, captured, boardBefore, oldCastling, oldEnPassant });
     this.lastMove = match;
     this.selectedPiece = null;
     this.validMoves = [];
