@@ -273,3 +273,65 @@ test('五子棋：大师档能算出连续冲四杀（VCF）', () => {
   const m = gk._getAIMove();
   assert.deepEqual([m.row, m.col], [9, 12], '应先走冲四 (9,12)');
 });
+
+/* ── 围棋 ── */
+
+test('围棋：困难档必须靠提子救回自己被打吃的块（回归）', () => {
+  const { instances } = loadFrontend();
+  const go = instances.go;
+  go.init();
+  go.setBoardSize(9);
+  go.difficulty = 2;
+  // 白 (0,0)-(0,1) 只剩 (0,2) 一口气；黑 (1,0)-(1,1) 也只剩 (1,2) 一口气。
+  // 白走 (1,2) 提掉黑两子，白块立刻多出 (1,0)/(1,1) 两口气；走别的都会被黑提掉。
+  go.board[0][0] = 2;
+  go.board[0][1] = 2;
+  go.board[1][0] = 1;
+  go.board[1][1] = 1;
+  go.board[2][0] = 2;
+  go.board[2][1] = 2;
+  go.board[0][3] = 2;
+  go.board[5][5] = 1;
+  go.board[4][4] = 1;
+  const m = go._getAIMove();
+  assert.deepEqual([m.row, m.col], [1, 2], '应走 (1,2) 提子救棋');
+});
+
+test('围棋：简单档会走出次优手（分档回归）', () => {
+  const { instances } = loadFrontend();
+  const go = instances.go;
+  let missed = 0;
+  for (let i = 0; i < 40; i++) {
+    go.init();
+    go.setBoardSize(9);
+    go.difficulty = 0;
+    go.board[0][0] = 2;
+    go.board[0][1] = 2;
+    go.board[1][0] = 1;
+    go.board[1][1] = 1;
+    go.board[2][0] = 2;
+    go.board[2][1] = 2;
+    go.board[0][3] = 2;
+    go.board[5][5] = 1;
+    go.board[4][4] = 1;
+    const m = go._getAIMove();
+    if (m.row !== 1 || m.col !== 2) missed++;
+  }
+  assert.ok(missed > 0, '简单档 40 次里每次都走最优手，说明分档没有拉开');
+});
+
+test('围棋：大师档受 3 秒时间预算约束（回归）', () => {
+  const { instances } = loadFrontend();
+  const go = instances.go;
+  go.init();
+  go.setBoardSize(19);
+  go.difficulty = 3;
+  for (const [r, c] of [[2, 2], [16, 16], [2, 16], [16, 2], [9, 9], [8, 8]]) {
+    go.board[r][c] = (r + c) % 2 === 0 ? 1 : 2;
+  }
+  const t0 = Date.now();
+  const m = go._getAIMove();
+  const ms = Date.now() - t0;
+  assert.ok(m, '应返回着法');
+  assert.ok(ms < 6000, `大师档耗时 ${ms}ms，应受时间预算约束`);
+});

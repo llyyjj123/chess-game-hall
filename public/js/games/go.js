@@ -324,152 +324,376 @@ class GoGame {
   }
 
   // ── AI ──
-  _getAIMove() {
-    const player = 3 - this.humanColor;
-    const bs = this.boardSize;
-
-    // Collect candidate positions (near existing stones)
-    const candidates = new Set();
+  // 收集离已有棋子 range 格以内的空点
+  _collectCandidates(bs, range) {
+    const seen = new Set();
     const positions = [];
-
     for (let r = 0; r < bs; r++) {
       for (let c = 0; c < bs; c++) {
-        if (this.board[r][c] !== 0) {
-          const range = this.difficulty >= 3 ? 3 : (this.difficulty >= 2 ? 2 : 1);
-          for (let dr = -range; dr <= range; dr++) {
-            for (let dc = -range; dc <= range; dc++) {
-              const nr = r + dr, nc = c + dc;
-              if (nr >= 0 && nr < bs && nc >= 0 && nc < bs && this.board[nr][nc] === 0) {
-                const key = nr * bs + nc;
-                if (!candidates.has(key)) {
-                  candidates.add(key);
-                  positions.push({r: nr, c: nc});
-                }
-              }
-            }
+        if (this.board[r][c] === 0) continue;
+        for (let dr = -range; dr <= range; dr++) {
+          for (let dc = -range; dc <= range; dc++) {
+            const nr = r + dr, nc = c + dc;
+            if (nr < 0 || nr >= bs || nc < 0 || nc >= bs || this.board[nr][nc] !== 0) continue;
+            const key = nr * bs + nc;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            positions.push({ r: nr, c: nc });
           }
         }
       }
     }
+    return positions;
+  }
 
+  // 在棋盘副本上落子并提掉无气的对方块；自杀或劫点返回 null
+  _goApply(b, r, c, player, ko) {
+    if (b[r][c] !== 0) return null;
+    if (ko && ko.row === r && ko.col === c) return null;
+    const bs = this.boardSize;
+    const nb = b.map((row) => row.slice());
+    nb[r][c] = player;
+    const opp = 3 - player;
+    let captured = 0;
+    for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+      const nr = r + dr, nc = c + dc;
+      if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+      if (nb[nr][nc] === opp && !this._groupHasLiberty(nb, nr, nc, opp)) {
+        captured += this._removeGroup(nb, nr, nc, opp);
+      }
+    }
+    // 提了子就不算自杀（提掉的子空出来的就是气）
+    if (captured === 0 && !this._groupHasLiberty(nb, r, c, player)) return null;
+    return nb;
+  }
+
+  // 统计双方各块的气数分布：只剩 1 气的块基本是死子，2 气的块正在被攻。
+  // 返回 [我方 1 气子数, 我方 2 气子数, 对方 1 气子数, 对方 2 气子数]
+  _groupLibertyStats(b, player) {
+    const bs = this.boardSize;
+    const opp = 3 - player;
+    if (!this._seen || this._seen.length !== bs * bs) this._seen = new Uint8Array(bs * bs);
+    const seen = this._seen;
+    seen.fill(0);
+    let my1 = 0, my2 = 0, opp1 = 0, opp2 = 0;
+    const libs = new Set();
+    for (let r = 0; r < bs; r++) {
+      for (let c = 0; c < bs; c++) {
+        const v = b[r][c];
+        if (v === 0 || seen[r * bs + c]) continue;
+        const stack = [r * bs + c];
+        seen[r * bs + c] = 1;
+        let size = 0;
+        libs.clear();
+        while (stack.length > 0) {
+          const sq = stack.pop();
+          const cr = (sq / bs) | 0, cc = sq % bs;
+          size++;
+          for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+            const nr = cr + dr, nc = cc + dc;
+            if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+            const nv = b[nr][nc];
+            if (nv === 0) libs.add(nr * bs + nc);
+            else if (nv === v && !seen[nr * bs + nc]) { seen[nr * bs + nc] = 1; stack.push(nr * bs + nc); }
+          }
+        }
+        if (v === player) {
+          if (libs.size <= 1) my1 += size; else if (libs.size === 2) my2 += size;
+        } else if (v === opp) {
+          if (libs.size <= 1) opp1 += size; else if (libs.size === 2) opp2 += size;
+        }
+      }
+    }
+    return [my1, my2, opp1, opp2];
+  }
+
+  // 局面评估（从 player 视角）：势力归属 + 子力差 + 被打吃惩罚。
+  // 势力用「2 格内按距离衰减」近似 —— 半径太大时一颗中腹子能"占领"几十个点，
+  // 会把提子、救子这类战术价值完全淹没，所以这里刻意收窄。
+  _evalGo(b, player) {
+    const bs = this.boardSize;
+    const opp = 3 - player;
+    let myStones = 0, oppStones = 0, myTerritory = 0, oppTerritory = 0;
+    for (let r = 0; r < bs; r++) {
+      for (let c = 0; c < bs; c++) {
+        const v = b[r][c];
+        if (v === player) { myStones++; continue; }
+        if (v === opp) { oppStones++; continue; }
+        let m = 0, o = 0;
+        const r0 = Math.max(0, r - 2), r1 = Math.min(bs - 1, r + 2);
+        const c0 = Math.max(0, c - 2), c1 = Math.min(bs - 1, c + 2);
+        for (let rr = r0; rr <= r1; rr++) {
+          for (let cc = c0; cc <= c1; cc++) {
+            const s = b[rr][cc];
+            if (s === 0) continue;
+            const d = Math.abs(r - rr) + Math.abs(c - cc);
+            if (d === 0) continue;
+            if (s === player) m += 1 / d; else o += 1 / d;
+          }
+        }
+        if (m > o + 0.05) myTerritory++;
+        else if (o > m + 0.05) oppTerritory++;
+      }
+    }
+    const [my1, my2, opp1, opp2] = this._groupLibertyStats(b, player);
+    return (myTerritory - oppTerritory) * 6
+      + (myStones - oppStones) * 15
+      - my1 * 30 - my2 * 10
+      + opp1 * 30 + opp2 * 10;
+  }
+
+  // 排序用的廉价打分：只看八邻 + 中心偏好，不克隆棋盘（搜索每个节点都要调）
+  _cheapScore(b, r, c, player) {
+    const bs = this.boardSize;
+    const opp = 3 - player;
+    let s = 0;
+    for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+      const nr = r + dr, nc = c + dc;
+      if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+      const v = b[nr][nc];
+      if (v === player) s += 10; else if (v === opp) s -= 5; else s += 2;
+    }
+    for (const [dr, dc] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
+      const nr = r + dr, nc = c + dc;
+      if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+      const v = b[nr][nc];
+      if (v === player) s += 5; else if (v === opp) s -= 3;
+    }
+    const mid = (bs - 1) / 2;
+    return s + (bs - Math.abs(r - mid) - Math.abs(c - mid)) * 0.5;
+  }
+
+  // 战术着法：能提掉对方 1 气块的点、能救回自己 1 气块的点。
+  // 只靠廉价分排序会把这些关键点挤出候选集，导致搜索看不见「对方下一步就把棋救活」。
+  _tacticalMoves(b, player) {
+    const bs = this.boardSize;
+    const opp = 3 - player;
+    if (!this._seen2 || this._seen2.length !== bs * bs) this._seen2 = new Uint8Array(bs * bs);
+    const seen = this._seen2;
+    seen.fill(0);
+    const out = [];
+    const libs = new Set();
+    for (let r = 0; r < bs; r++) {
+      for (let c = 0; c < bs; c++) {
+        const v = b[r][c];
+        if (v === 0 || seen[r * bs + c]) continue;
+        const stack = [r * bs + c];
+        seen[r * bs + c] = 1;
+        let size = 0;
+        libs.clear();
+        while (stack.length > 0) {
+          const sq = stack.pop();
+          const cr = (sq / bs) | 0, cc = sq % bs;
+          size++;
+          for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+            const nr = cr + dr, nc = cc + dc;
+            if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+            const nv = b[nr][nc];
+            if (nv === 0) libs.add(nr * bs + nc);
+            else if (nv === v && !seen[nr * bs + nc]) { seen[nr * bs + nc] = 1; stack.push(nr * bs + nc); }
+          }
+        }
+        if (libs.size === 1) {
+          const sq = libs.values().next().value;
+          // 提子比救子更优先（提掉就是净收益），块越大越优先
+          out.push({ r: (sq / bs) | 0, c: sq % bs, s: v === opp ? 1000 + size * 50 : 800 + size * 40 });
+        }
+      }
+    }
+    return out;
+  }
+
+  // 搜索用的候选着法：战术着法 + 离棋子 2 格以内的点，按分取前 K 个
+  _goTopMoves(b, player, K) {
+    const bs = this.boardSize;
+    const map = new Map();
+    for (const m of this._tacticalMoves(b, player)) map.set(m.r * bs + m.c, m);
+    for (let r = 0; r < bs; r++) {
+      for (let c = 0; c < bs; c++) {
+        if (b[r][c] !== 0) continue;
+        const key = r * bs + c;
+        if (map.has(key)) continue;
+        let near = false;
+        for (let dr = -2; dr <= 2 && !near; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            const nr = r + dr, nc = c + dc;
+            if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+            if (b[nr][nc] !== 0) { near = true; break; }
+          }
+        }
+        if (!near) continue;
+        map.set(key, { r, c, s: this._cheapScore(b, r, c, player) });
+      }
+    }
+    const scored = [...map.values()];
+    scored.sort((x, y) => y.s - x.s);
+    return scored.slice(0, K);
+  }
+
+  // 极小极大前瞻。分数始终从「轮到走的一方」视角计算。
+  _goSearch(b, depth, alpha, beta, player, deadline, counter) {
+    counter.n++;
+    if (depth <= 0 || Date.now() > deadline) return this._evalGo(b, player);
+    const cands = this._goTopMoves(b, player, 8);
+    let best = -Infinity;
+    for (const m of cands) {
+      if (Date.now() > deadline) break;
+      const nb = this._goApply(b, m.r, m.c, player, null);
+      if (!nb) continue;
+      const sc = -this._goSearch(nb, depth - 1, -beta, -alpha, 3 - player, deadline, counter);
+      if (sc > best) best = sc;
+      if (best > alpha) alpha = best;
+      if (alpha >= beta) break;
+    }
+    return best === -Infinity ? this._evalGo(b, player) : best;
+  }
+
+  _getAIMove() {
+    const player = 3 - this.humanColor;
+    const bs = this.boardSize;
+    const diff = this.difficulty;
+
+    // 简单档只看紧邻的一圈，中等及以上看两圈
+    const positions = this._collectCandidates(bs, diff === 0 ? 1 : 2);
     if (positions.length === 0) {
       const center = Math.floor(bs / 2);
       return { row: center, col: center };
     }
 
-    // Score each position
-    let bestScore = -Infinity, bestMove = null;
-    for (const {r, c} of positions) {
-      // Skip ko
+    // 过滤劫点与自杀点，并按静态启发打分
+    const scored = [];
+    for (const { r, c } of positions) {
       if (this.koPoint && this.koPoint.row === r && this.koPoint.col === c) continue;
-      // Skip suicide
       if (this._isSuicide(r, c, player)) continue;
+      scored.push({ r, c, s: this._staticScore(r, c, player) });
+    }
+    // 全部候选都被过滤（全是劫点或自杀点）时返回 null，让 AI 停着 ——
+    // 原实现返回未校验的 positions[0]，可能正好是劫点或越界点
+    if (scored.length === 0) return null;
+    scored.sort((a, b) => b.s - a.s);
 
-      let score = 0;
+    if (diff === 0) {
+      // 简单：从前 40% 里随机挑。原先简单与中等只差候选范围和噪声，
+      // 实际防守能力几乎一样 —— 这里直接让它经常走出次优手。
+      const topN = Math.max(2, Math.floor(scored.length * 0.4));
+      const pick = scored[Math.floor(Math.random() * topN)];
+      return { row: pick.r, col: pick.c };
+    }
+    if (diff === 1) return { row: scored[0].r, col: scored[0].c };
 
-      // Basic territory influence
-      for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+    // 困难 / 大师：静态分挑出前 K 个，再做极小极大前瞻。
+    // 围棋分支极大，必须先靠静态分收窄，否则 3 秒只够看一层。
+    // 迭代加深：每层搜完才采纳，超时截断的那层直接丢弃。
+    const maxDepth = diff === 2 ? 1 : 4;
+    const budgetMs = diff === 2 ? 1200 : 3000;
+    const K = 10;
+    const limit = Math.min(K, scored.length);
+    const deadline = Date.now() + budgetMs;
+    const counter = { n: 0 };
+    let best = scored[0];
+    for (let depth = 1; depth <= maxDepth; depth++) {
+      if (Date.now() > deadline) break;
+      let curBest = null, curScore = -Infinity, searched = 0;
+      for (let i = 0; i < limit; i++) {
+        if (Date.now() > deadline) break;
+        const m = scored[i];
+        const nb = this._goApply(this.board, m.r, m.c, player, this.koPoint);
+        if (!nb) continue;
+        const sc = -this._goSearch(nb, depth, -Infinity, Infinity, 3 - player, deadline, counter);
+        searched++;
+        if (sc > curScore) { curScore = sc; curBest = m; }
+      }
+      if (searched < limit || !curBest) break;
+      best = curBest;
+    }
+    return { row: best.r, col: best.c };
+  }
+
+  // 单点静态启发：落子本身的收益（提子 / 气 / 连接 / 势力）。
+  // 简单档只算最基础的几项，中等起逐步叠加。
+  _staticScore(r, c, player) {
+    const bs = this.boardSize;
+    const opp = 3 - player;
+    const diff = this.difficulty;
+    let score = 0;
+
+    // 基础势力：四邻
+    for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+      const nr = r + dr, nc = c + dc;
+      if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+      const v = this.board[nr][nc];
+      if (v === player) score += 10;
+      else if (v === opp) score -= 5;
+      else score += 2;
+    }
+
+    // 中心偏好
+    const cx = Math.floor(bs / 2), cy = Math.floor(bs / 2);
+    score += (bs - Math.abs(r - cx) - Math.abs(c - cy)) * 0.5;
+
+    // 提子收益 —— 各个难度都算，但简单档的噪声比它大，所以只是「有时能提」
+    const sim = this.board.map((row) => [...row]);
+    sim[r][c] = player;
+    let captures = 0;
+    for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+      const nr = r + dr, nc = c + dc;
+      if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+      if (sim[nr][nc] === opp && !this._groupHasLiberty(sim, nr, nc, opp)) {
+        captures += this._countGroup(sim, nr, nc, opp);
+      }
+    }
+    score += captures * 20;
+
+    if (diff >= 1) {
+      // 落子后自己这块的气
+      score += this._countLiberties(sim, r, c, player) * 3;
+    }
+
+    if (diff >= 2) {
+      // 对角影响
+      for (const [dr, dc] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
         const nr = r + dr, nc = c + dc;
-        if (nr >= 0 && nr < bs && nc >= 0 && nc < bs) {
-          if (this.board[nr][nc] === player) score += 10;
-          else if (this.board[nr][nc] === this.humanColor) score -= 5;
-          else if (this.board[nr][nc] === 0) score += 2;
-        }
-      }
-
-      // Center preference
-      const cx = Math.floor(bs/2), cy = Math.floor(bs/2);
-      score += (bs - Math.abs(r - cx) - Math.abs(c - cy)) * 0.5;
-
-      // Capture bonus
-      const sim = this.board.map(row => [...row]);
-      sim[r][c] = player;
-      let captures = 0;
-      for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
-        const nr = r + dr, nc = c + dc;
-        if (nr >= 0 && nr < bs && nc >= 0 && nc < bs) {
-          if (sim[nr][nc] === this.humanColor && !this._groupHasLiberty(sim, nr, nc, this.humanColor)) {
-            captures += this._countGroup(sim, nr, nc, this.humanColor);
-          }
-        }
-      }
-      score += captures * 20;
-
-      // Higher difficulty: look at diagonal influence and connections
-      if (this.difficulty >= 2) {
-        for (const [dr, dc] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
-          const nr = r + dr, nc = c + dc;
-          if (nr >= 0 && nr < bs && nc >= 0 && nc < bs) {
-            if (this.board[nr][nc] === player) score += 5;
-            else if (this.board[nr][nc] === this.humanColor) score -= 3;
-          }
-        }
-        // Liberty count for the group if we place here
-        const libCount = this._countLiberties(sim, r, c, player);
-        score += libCount * 3;
-      }
-
-      // Expert: evaluate connections, shape, and influence
-      if (this.difficulty >= 3) {
-        let connections = 0;
-        for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]) {
-          const nr = r + dr, nc = c + dc;
-          if (nr >= 0 && nr < bs && nc >= 0 && nc < bs && this.board[nr][nc] === player) {
-            connections++;
-          }
-        }
-        score += connections * 4;
-        // Penalize isolated stones early
-        if (this.moveHistory.length < 10 && connections === 0) score -= 15;
-
-        // Distance-weighted influence from all stones on board
-        let friendlyInfluence = 0, enemyInfluence = 0;
-        for (let rr = 0; rr < bs; rr++) {
-          for (let cc = 0; cc < bs; cc++) {
-            if (this.board[rr][cc] === 0) continue;
-            const dist = Math.abs(r - rr) + Math.abs(c - cc);
-            if (dist === 0) continue;
-            const influence = 1.0 / dist;
-            if (this.board[rr][cc] === player) friendlyInfluence += influence;
-            else enemyInfluence += influence;
-          }
-        }
-        score += (friendlyInfluence - enemyInfluence) * 3;
-
-        // 2-step lookahead: check if placing here leaves a group capturable
-        const sim2 = this.board.map(row => [...row]);
-        sim2[r][c] = player;
-        for (const [dr2, dc2] of [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]) {
-          const nr2 = r + dr2, nc2 = c + dc2;
-          if (nr2 >= 0 && nr2 < bs && nc2 >= 0 && nc2 < bs && sim2[nr2][nc2] === 0) {
-            sim2[nr2][nc2] = this.humanColor;
-            for (const [dr3, dc3] of [[-1,0],[1,0],[0,-1],[0,1]]) {
-              const nr3 = nr2 + dr3, nc3 = nc2 + dc3;
-              if (nr3 >= 0 && nr3 < bs && nc3 >= 0 && nc3 < bs &&
-                  sim2[nr3][nc3] === player &&
-                  !this._groupHasLiberty(sim2, nr3, nc3, player)) {
-                score -= this._countGroup(sim2, nr3, nc3, player) * 15;
-              }
-            }
-            sim2[nr2][nc2] = 0;
-          }
-        }
-      }
-
-      // Add slight randomness (reduced for higher difficulty)
-      score += Math.random() * (this.difficulty >= 2 ? 0.05 : 0.5);
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestMove = {r, c};
+        if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+        const v = this.board[nr][nc];
+        if (v === player) score += 5;
+        else if (v === opp) score -= 3;
       }
     }
 
-    // 全部候选都被过滤（全是劫点或自杀点）时返回 null，让 AI 停着 ——
-    // 原实现返回未校验的 positions[0]，可能正好是劫点或越界点
-    return bestMove ? { row: bestMove.r, col: bestMove.c } : null;
-  }
+    if (diff >= 3) {
+      let connections = 0;
+      for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]) {
+        const nr = r + dr, nc = c + dc;
+        if (nr < 0 || nr >= bs || nc < 0 || nc >= bs) continue;
+        if (this.board[nr][nc] === player) connections++;
+      }
+      score += connections * 4;
+      // 开局阶段孤子要扣分
+      if (this.moveHistory.length < 10 && connections === 0) score -= 15;
 
+      // 2 步前瞻：落子后这块会不会被对方立刻提掉
+      const sim2 = this.board.map((row) => [...row]);
+      sim2[r][c] = player;
+      for (const [dr2, dc2] of [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]) {
+        const nr2 = r + dr2, nc2 = c + dc2;
+        if (nr2 < 0 || nr2 >= bs || nc2 < 0 || nc2 >= bs) continue;
+        if (sim2[nr2][nc2] !== 0) continue;
+        sim2[nr2][nc2] = opp;
+        for (const [dr3, dc3] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+          const nr3 = nr2 + dr3, nc3 = nc2 + dc3;
+          if (nr3 < 0 || nr3 >= bs || nc3 < 0 || nc3 >= bs) continue;
+          if (sim2[nr3][nc3] === player && !this._groupHasLiberty(sim2, nr3, nc3, player)) {
+            score -= this._countGroup(sim2, nr3, nc3, player) * 15;
+          }
+        }
+        sim2[nr2][nc2] = 0;
+      }
+    }
+
+    // 简单档噪声最大（比单子提子收益还大），大师档几乎确定性
+    score += Math.random() * (diff === 0 ? 60 : diff === 1 ? 6 : 0.05);
+    return score;
+  }
   _countLiberties(b, r, c, player) {
     const visited = new Set();
     const liberties = new Set();   // 按气点去重：一口气可能同时邻接块内多颗子
