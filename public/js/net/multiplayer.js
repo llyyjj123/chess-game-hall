@@ -412,10 +412,12 @@ function setGameTurn(game, gameType, side) {
 const mp = new MultiplayerManager();
 
 function getMPPanelHTML() {
+  // active 必须跟着 multiplayerMode 走：切换模式 / 切棋种 / resize 都会整块重绘面板，
+  // 写死 active 会让高亮回到「本地」，而实际仍在联机模式
   return `<div class="section-title">联机模式</div>
     <div class="mp-toggle" id="mpToggle">
-      <button class="mp-btn active" data-mode="local">本地</button>
-      <button class="mp-btn" data-mode="online">联机</button>
+      <button class="mp-btn${multiplayerMode ? '' : ' active'}" data-mode="local">本地</button>
+      <button class="mp-btn${multiplayerMode ? ' active' : ''}" data-mode="online">联机</button>
     </div>
     <div id="mpOnlinePanel" style="display:none;">
       <div class="mp-room-panel" id="mpRoomPanel"></div>

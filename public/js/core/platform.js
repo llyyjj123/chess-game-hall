@@ -52,7 +52,9 @@ function switchGame(gameId) {
 function updateSidePanel() {
   if (!activeGame) return;
   const panelEl = document.getElementById('panelControls');
-  panelEl.innerHTML = getMPPanelHTML() + (activeGame.getPanelHTML ? activeGame.getPanelHTML() : '');
+  // 联机模式下面板只留房间相关控件：难度（围棋还有棋盘大小）在联机时一律不可用，
+  // 置灰留着只会让人以为还能点 —— 直接不渲染。
+  panelEl.innerHTML = getMPPanelHTML() + (multiplayerMode ? '' : (activeGame.getPanelHTML ? activeGame.getPanelHTML() : ''));
 
   // Bind multiplayer toggle
   document.getElementById('mpToggle').addEventListener('click', function(e) {
@@ -63,11 +65,16 @@ function updateSidePanel() {
     multiplayerMode = btn.dataset.mode === 'online';
     if (mp.roomId) mp.leaveRoom();
     if (activeGame) activeGame.newGame();
-    updateMPPanel();
+    // 面板结构随模式变化（联机时不渲染游戏专属控件），必须整块重绘
+    updateSidePanel();
   });
 
-  // Re-bind panel events
-  if (activeGame.bindPanelEvents) activeGame.bindPanelEvents();
+  // Re-bind panel events —— 联机模式下难度组没有渲染，各棋种的 bindPanelEvents
+  // 都会直接 document.getElementById('xxDiffGroup').addEventListener(...)，不跳过会抛空指针
+  if (!multiplayerMode && activeGame.bindPanelEvents) activeGame.bindPanelEvents();
+
+  // 联机面板是刚重绘出来的，display 还停在模板里的 none，这里补一次同步
+  if (typeof updateMPPanel === 'function') updateMPPanel();
 
   // Update captured area
   const capArea = document.getElementById('capturedArea');
@@ -154,6 +161,10 @@ function updateUI() {
   if (newBtn) newBtn.disabled = online;
   if (undoBtn) undoBtn.disabled = online;
   document.querySelectorAll('.diff-btn, .size-btn').forEach(b => { b.disabled = online; });
+
+  // 联机模式（新游戏 / 悔棋 / 难度在联机时全部不可用）下整行隐藏，置灰只会让人误以为能点
+  const mainActions = document.getElementById('mainActions');
+  if (mainActions) mainActions.style.display = multiplayerMode ? 'none' : '';
 
   // 复盘工具条状态（updateReviewUI 定义在 events.js，加载顺序在后，故做存在性判断）
   if (typeof updateReviewUI === 'function') updateReviewUI();

@@ -59,8 +59,12 @@ document.addEventListener('keydown', (e) => {
   // 升变对话框打开时不能触发快捷键：n 会同时命中对话框的按键映射，
   // 先开新局、再用旧局面捕获的 move/piece 落子，直接破坏棋盘。
   if (activeGame && activeGame.promotionPending) return;
-  if (e.key === 'n' || e.key === 'N') document.getElementById('btnNewGame').click();
-  if (e.key === 'u' || e.key === 'U') document.getElementById('btnUndo').click();
+  // 联机模式下「新游戏 / 悔棋」按钮整行隐藏（见 platform.js updateUI），
+  // 快捷键必须跟着一起失效，否则按 N/U 仍会重置本地棋盘
+  if (!multiplayerMode) {
+    if (e.key === 'n' || e.key === 'N') document.getElementById('btnNewGame').click();
+    if (e.key === 'u' || e.key === 'U') document.getElementById('btnUndo').click();
+  }
   if (e.key === 'Escape' && activeGame && activeGame.clearSelection) activeGame.clearSelection();
 });
 
