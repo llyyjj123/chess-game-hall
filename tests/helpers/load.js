@@ -18,6 +18,7 @@ const FILES = [
   'core/platform.js',
   'core/events.js',
   'core/theme.js',
+  'ai/search.js',
   'ai/engine.js',
   'net/multiplayer.js',
   'games/chinese-chess.js',

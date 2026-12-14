@@ -6,6 +6,7 @@
    =============================================================== */
 
 importScripts(
+  '../ai/search.js',
   '../games/chinese-chess.js',
   '../games/gomoku.js',
   '../games/chess.js',

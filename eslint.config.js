@@ -21,6 +21,8 @@ const SHARED_GLOBALS = [
   'reviewStep', 'updateReviewUI',
   // core/sound.js
   'Sound', 'soundForMove', 'audioCtx', 'tone',
+  // ai/search.js
+  'AISearch',
   // ai/engine.js
   'AIEngine',
   // net/multiplayer.js

@@ -18,9 +18,18 @@ const PIECE_WORDS_BLACK = ['将','士','象','马','车','炮','卒'];
 const CC_VALUES = [10000, 200, 200, 400, 900, 450, 100];
 const CC_PAWN_CROSSED = 200;
 
-// 「困难」档的时间预算（毫秒）。该档原先不传 deadline，搜索会一直跑到底；
-// 叠加静态搜索后开局实测要 9.9 秒，主线程全程卡死。
+// 四档难度的时间预算与搜索上限。
+// 困难档不启用置换表与 killer / history 启发，大师档全开 —— 两档差的不只是时间。
 const CC_HARD_BUDGET_MS = 1500;
+const CC_MASTER_BUDGET_MS = 3000;
+const CC_HARD_MAX_DEPTH = 4;
+const CC_MASTER_MAX_DEPTH = 12;
+const CC_MAX_PLY = 64;
+const CC_TT_SIZE = 1 << 18;
+
+// Zobrist 键：7 种棋子 × 2 方 × 90 格，外加 1 个「轮到谁走」
+const CC_ZOBRIST = AISearch.makeKeys(14 * 90 + 1);
+const CC_Z_SIDE = 14 * 90;
 
 const ROOK_BONUS = [[14,14,14,14,14,14,14,14,14],[16,20,18,24,24,24,18,20,16],[10,12,14,16,16,16,14,12,10],[8,10,10,12,12,12,10,10,8],[6,8,8,10,10,10,8,8,6],[4,6,6,8,8,8,6,6,4],[2,4,4,6,6,6,4,4,2],[2,4,4,6,6,6,4,4,2],[0,2,2,4,4,4,2,2,0],[-2,0,0,2,2,2,0,0,-2]];
 const HORSE_BONUS = [[0,-2,0,0,0,0,0,-2,0],[0,2,4,4,2,4,4,2,0],[2,4,8,6,8,6,8,4,2],[2,6,6,8,10,8,6,6,2],[0,4,8,10,12,10,8,4,0],[0,4,6,10,12,10,6,4,0],[-2,2,4,8,8,8,4,2,-2],[0,-2,2,4,4,4,2,-2,0],[0,0,-2,2,2,2,-2,0,0],[-4,0,0,0,0,0,0,0,-4]];
@@ -147,10 +156,17 @@ class ChineseChessGame {
   }
 
   _kingsFacing(b) {
-    const rk=this._findKing(b,RED),bk=this._findKing(b,BLACK);
-    if(!rk||!bk)return false;
-    if(rk.col!==bk.col)return false;
-    for(let r=Math.min(rk.row,bk.row)+1;r<Math.max(rk.row,bk.row);r++){if(b[r][rk.col])return false;}
+    const rk = this._findKing(b, RED), bk = this._findKing(b, BLACK);
+    if (!rk || !bk) return false;
+    return this._kingsFacingAt(b, rk.row, rk.col, bk.row, bk.col);
+  }
+
+  // 同上，但直接给出双方将/帅坐标（搜索里由 _makeSearchMove 增量维护）
+  _kingsFacingAt(b, rkr, rkc, bkr, bkc) {
+    if (rkc !== bkc) return false;
+    for (let r = Math.min(rkr, bkr) + 1; r < Math.max(rkr, bkr); r++) {
+      if (b[r][rkc]) return false;
+    }
     return true;
   }
 
@@ -161,7 +177,13 @@ class ChineseChessGame {
   _isInCheck(b, side) {
     const kp = this._findKing(b, side);
     if (!kp) return true;
-    const kr = kp.row, kc = kp.col, opp = 1 - side;
+    return this._isInCheckAt(b, kp.row, kp.col, side);
+  }
+
+  // 同上，但直接给出将/帅坐标 —— 搜索里王位由 _makeSearchMove 增量维护，
+  // 不必每条候选着法都全盘找一遍王（一个节点要查几十次，是原实现最大的开销）
+  _isInCheckAt(b, kr, kc, side) {
+    const opp = 1 - side;
 
     // ── 车 / 炮：沿 4 条直线向外 ──
     // 第一个碰到的子若是敌车 → 将军；越过它（炮架）后碰到的第一个子若是敌炮 → 将军
@@ -270,6 +292,7 @@ class ChineseChessGame {
 
   _evaluate(b, side) {
     let score = 0;
+    let guards = 0, oppGuards = 0;
     for (let r = 0; r < 10; r++) {
       for (let c = 0; c < 9; c++) {
         const p = b[r][c];
@@ -282,127 +305,336 @@ class ChineseChessGame {
           case CC_HORSE: v += HORSE_BONUS[rowIdx][c]; break;
           case CC_CANNON: v += CANNON_BONUS[rowIdx][c]; break;
           case CC_PAWN: v += PAWN_BONUS[rowIdx][c]; break;
+          case CC_ADVISOR: case CC_ELEPHANT:
+            if (p.side === side) guards++; else oppGuards++;
+            break;
         }
         score += p.side === side ? v : -v;
       }
     }
+    // 缺士象则老将门户大开：士象全丢的一方扣分（满编 4 个，单个折 12 分）
+    score += (Math.min(guards, 4) - Math.min(oppGuards, 4)) * 12;
     return score;
   }
 
-  _orderMoves(board, moves) {
-    return moves.sort((a,m2)=>{
-      const ca=board[a.toRow][a.toCol],cb=board[m2.toRow][m2.toCol];
-      const va=ca?CC_VALUES[ca.type]:0,vb=cb?CC_VALUES[cb.type]:0;
-      if(va!==vb)return vb-va;
-      return (board[m2.fromRow][m2.fromCol]?CC_VALUES[board[m2.fromRow][m2.fromCol].type]:0)-(board[a.fromRow][a.fromCol]?CC_VALUES[board[a.fromRow][a.fromCol].type]:0);
-    });
+  // ── 搜索 ──
+  // 搜索全程「原地走子 + 撤销」，不再每个节点整盘克隆：
+  // 原实现一个节点克隆 1 次整盘，_allLegalMoves 还要为每条候选着法再克隆一次做合法性判定，
+  // 深度 4 时单节点开销是现在的几十倍 —— 这就是 3 秒只能搜到 3~4 层的根本原因。
+
+  // 初始化搜索状态：缓存将/帅坐标 + 重建 Zobrist 键 + 清空启发式表
+  _initSearch(b) {
+    this._kingR = [0, 0];
+    this._kingC = [0, 0];
+    this._hasKing = [false, false];
+    this._heavy = [0, 0];   // 各方「将 / 兵以外」的子数，空着裁剪用它判断是否值得试
+    this._zLo = 0;
+    this._zHi = 0;
+    for (let r = 0; r < 10; r++) {
+      for (let c = 0; c < 9; c++) {
+        const p = b[r][c];
+        if (!p) continue;
+        const k = (p.type * 2 + p.side) * 90 + r * 9 + c;
+        this._zLo ^= CC_ZOBRIST.lo[k];
+        this._zHi ^= CC_ZOBRIST.hi[k];
+        if (p.type === CC_KING) {
+          this._kingR[p.side] = r;
+          this._kingC[p.side] = c;
+          this._hasKing[p.side] = true;
+        } else if (p.type !== CC_PAWN) {
+          this._heavy[p.side]++;
+        }
+      }
+    }
+    if (!this._killer1) {
+      this._killer1 = new Int32Array(CC_MAX_PLY);
+      this._killer2 = new Int32Array(CC_MAX_PLY);
+      this._hist = new Int32Array(90 * 90);
+    }
+    this._killer1.fill(-1);
+    this._killer2.fill(-1);
+    this._hist.fill(0);
+    this._nodes = 0;
+    this._stop = false;
+    this._tt = null;
+    this._useNull = false;
   }
 
-  _minimax(b, depth, alpha, beta, isMax, side, deadline) {
-    // 到达层数上限时不再直接静态评估，而是做静态搜索 ——
-    // 否则会出现地平线效应：AI 算得到「下一层吃你一个马」，
-    // 却看不到「再下一层被反吃一个车」，表现为大师档也会送子。
-    if(depth===0)return this._quiesce(b,alpha,beta,isMax,side,deadline,3);
-    // 每 64 个节点才取一次系统时间（原实现每个节点都调 Date.now()）
-    this._nodes = (this._nodes || 0) + 1;
-    if(deadline && (this._nodes & 63) === 0 && Date.now()>deadline)return this._evaluate(b,side);
-    const curSide=isMax?side:1-side;
-    const all=this._allLegalMoves(b,curSide);
-    if(all.length===0)return isMax?-99999+depth:99999-depth;
-    const ord=this._orderMoves(b,all);
-    if(isMax){let me=-Infinity;for(const m of ord){const s=this._cloneBoard(b);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;me=Math.max(me,this._minimax(s,depth-1,alpha,beta,false,side,deadline));alpha=Math.max(alpha,me);if(beta<=alpha)break;}return me;}
-    else{let me=Infinity;for(const m of ord){const s=this._cloneBoard(b);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;me=Math.min(me,this._minimax(s,depth-1,alpha,beta,true,side,deadline));beta=Math.min(beta,me);if(beta<=alpha)break;}return me;}
+  // 走子并同步维护将/帅坐标、子力计数与 Zobrist 键，返回被吃掉的子（撤销时原样传回）
+  _makeSearchMove(b, m) {
+    const piece = b[m.fromRow][m.fromCol];
+    const cap = b[m.toRow][m.toCol];
+    const from = m.fromRow * 9 + m.fromCol, to = m.toRow * 9 + m.toCol;
+    b[m.toRow][m.toCol] = piece;
+    b[m.fromRow][m.fromCol] = null;
+    if (piece.type === CC_KING) { this._kingR[piece.side] = m.toRow; this._kingC[piece.side] = m.toCol; }
+    else if (piece.type !== CC_PAWN) this._heavy[piece.side]++;
+    const pk = (piece.type * 2 + piece.side) * 90;
+    this._zLo ^= CC_ZOBRIST.lo[pk + from] ^ CC_ZOBRIST.lo[pk + to];
+    this._zHi ^= CC_ZOBRIST.hi[pk + from] ^ CC_ZOBRIST.hi[pk + to];
+    if (cap) {
+      if (cap.type !== CC_KING && cap.type !== CC_PAWN) this._heavy[cap.side]--;
+      const ck = (cap.type * 2 + cap.side) * 90 + to;
+      this._zLo ^= CC_ZOBRIST.lo[ck];
+      this._zHi ^= CC_ZOBRIST.hi[ck];
+    }
+    return cap;
   }
 
-  // 静态搜索：只展开吃子着法，直到局面「平静」或达到层数上限。
-  // 沿用 _minimax 的打分约定 —— side 恒为 AI 方，分数始终从 AI 视角计算。
-  _quiesce(b, alpha, beta, isMax, side, deadline, qdepth) {
-    const stand = this._evaluate(b, side);
-    if (qdepth <= 0) return stand;
-    if (isMax) { if (stand >= beta) return beta; if (stand > alpha) alpha = stand; }
-    else       { if (stand <= alpha) return alpha; if (stand < beta) beta = stand; }
+  _unmakeSearchMove(b, m, cap) {
+    const piece = b[m.toRow][m.toCol];
+    const from = m.fromRow * 9 + m.fromCol, to = m.toRow * 9 + m.toCol;
+    b[m.fromRow][m.fromCol] = piece;
+    b[m.toRow][m.toCol] = cap;
+    if (piece.type === CC_KING) { this._kingR[piece.side] = m.fromRow; this._kingC[piece.side] = m.fromCol; }
+    else if (piece.type !== CC_PAWN) this._heavy[piece.side]--;
+    const pk = (piece.type * 2 + piece.side) * 90;
+    this._zLo ^= CC_ZOBRIST.lo[pk + from] ^ CC_ZOBRIST.lo[pk + to];
+    this._zHi ^= CC_ZOBRIST.hi[pk + from] ^ CC_ZOBRIST.hi[pk + to];
+    if (cap) {
+      if (cap.type !== CC_KING && cap.type !== CC_PAWN) this._heavy[cap.side]++;
+      const ck = (cap.type * 2 + cap.side) * 90 + to;
+      this._zLo ^= CC_ZOBRIST.lo[ck];
+      this._zHi ^= CC_ZOBRIST.hi[ck];
+    }
+  }
 
-    const all = this._allLegalMoves(b, isMax ? side : 1 - side);
+  // 生成 side 的全部合法着法
+  _searchMoves(b, side) {
+    const all = [];
+    for (let r = 0; r < 10; r++) {
+      for (let c = 0; c < 9; c++) {
+        const p = b[r][c];
+        if (!p || p.side !== side) continue;
+        const raw = this._getRawMoves(b, r, c);
+        for (const m of raw) {
+          const cap = this._makeSearchMove(b, m);
+          if (!this._inCheckCached(b, side) && !this._kingsFacingCached(b)) all.push(m);
+          this._unmakeSearchMove(b, m, cap);
+        }
+      }
+    }
+    return all;
+  }
+
+  // 只生成吃子着法（静态搜索用）
+  _searchCaptures(b, side) {
     const caps = [];
-    for (const m of all) if (b[m.toRow][m.toCol]) caps.push(m);
-    if (caps.length === 0) return stand;
-    // 吃子按被吃子价值降序，优先展开大子
-    caps.sort((x, y) => CC_VALUES[b[y.toRow][y.toCol].type] - CC_VALUES[b[x.toRow][x.toCol].type]);
+    for (let r = 0; r < 10; r++) {
+      for (let c = 0; c < 9; c++) {
+        const p = b[r][c];
+        if (!p || p.side !== side) continue;
+        const raw = this._getRawMoves(b, r, c);
+        for (const m of raw) {
+          if (!b[m.toRow][m.toCol]) continue;
+          const cap = this._makeSearchMove(b, m);
+          if (!this._inCheckCached(b, side) && !this._kingsFacingCached(b)) caps.push(m);
+          this._unmakeSearchMove(b, m, cap);
+        }
+      }
+    }
+    return caps;
+  }
 
-    let best = stand;
-    for (const m of caps) {
-      this._nodes = (this._nodes || 0) + 1;
-      if (deadline && (this._nodes & 63) === 0 && Date.now() > deadline) break;
-      const s = this._cloneBoard(b);
-      s[m.toRow][m.toCol] = s[m.fromRow][m.fromCol];
-      s[m.fromRow][m.fromCol] = null;
-      const sc = this._quiesce(s, alpha, beta, !isMax, side, deadline, qdepth - 1);
-      if (isMax) { if (sc > best) best = sc; if (best > alpha) alpha = best; }
-      else       { if (sc < best) best = sc; if (best < beta)  beta  = best; }
-      if (alpha >= beta) break;
+  _moveCode(m) { return (m.fromRow * 9 + m.fromCol) * 90 + (m.toRow * 9 + m.toCol); }
+
+  // 用缓存的将/帅坐标判将。搜索里王不可能被吃掉（吃掉就是将死，上一层已经返回杀棋分），
+  // 只有王自己走才变，所以由 _makeSearchMove / _unmakeSearchMove 增量维护即可；
+  // 王不在盘面属于退化局面，按「被将军」处理，与 _isInCheck 的约定一致。
+  _inCheckCached(b, side) {
+    if (!this._hasKing[side]) return true;
+    return this._isInCheckAt(b, this._kingR[side], this._kingC[side], side);
+  }
+
+  _kingsFacingCached(b) {
+    if (!this._hasKing[RED] || !this._hasKing[BLACK]) return false;
+    return this._kingsFacingAt(b, this._kingR[RED], this._kingC[RED], this._kingR[BLACK], this._kingC[BLACK]);
+  }
+
+  // 着法排序：置换表着法 > 吃子（MVV-LVA）> killer > history。
+  // 排序质量直接决定 α-β 剪枝率 —— 只按吃子价值排是原实现搜不深的主因之一。
+  _orderSearchMoves(b, moves, ttMove, ply) {
+    const k1 = this._killer1[ply], k2 = this._killer2[ply];
+    const hist = this._hist;
+    for (const m of moves) {
+      const code = this._moveCode(m);
+      const cap = b[m.toRow][m.toCol];
+      let s;
+      if (code === ttMove) s = 2000000;
+      else if (cap) s = 1000000 + CC_VALUES[cap.type] * 16 - CC_VALUES[b[m.fromRow][m.fromCol].type];
+      else if (code === k1) s = 900000;
+      else if (code === k2) s = 800000;
+      else s = hist[code];
+      m._s = s;
+    }
+    moves.sort((x, y) => y._s - x._s);
+  }
+
+  // 负极大值搜索。分数始终从「轮到走的一方」视角计算，side 即轮到走的一方。
+  _negamax(b, depth, alpha, beta, side, ply, deadline) {
+    if (ply >= CC_MAX_PLY - 1) return this._evaluate(b, side);
+    this._nodes++;
+    if ((this._nodes & 255) === 0 && Date.now() > deadline) { this._stop = true; return 0; }
+
+    const alpha0 = alpha;
+    const tt = this._tt;
+    const lo = this._zLo ^ (side === BLACK ? CC_ZOBRIST.lo[CC_Z_SIDE] : 0);
+    const hi = this._zHi ^ (side === BLACK ? CC_ZOBRIST.hi[CC_Z_SIDE] : 0);
+    let ttMove = -1;
+    if (tt && tt.probe(hi, lo)) {
+      ttMove = tt.hitMove;
+      if (tt.hitDepth >= depth) {
+        const s = AISearch.scoreFromTT(tt.hitScore, ply);
+        if (tt.hitFlag === AISearch.TT_EXACT) return s;
+        if (tt.hitFlag === AISearch.TT_LOWER) { if (s > alpha) alpha = s; }
+        else if (s < beta) beta = s;
+        if (alpha >= beta) return s;
+      }
+    }
+
+    if (depth <= 0) return this._quiesce(b, alpha, beta, side, ply, deadline, 4);
+
+    // 空着裁剪：让对手白走一步我方仍然占优，说明这个局面已经足够好，直接剪掉整棵子树。
+    // 被将军时不能空着（等于送将）；只剩将 / 兵时容易出现「走哪步都亏」的被动局面，也不试。
+    if (this._useNull && depth >= 3 && ply > 0 && this._heavy[side] > 0 && !this._inCheckCached(b, side)) {
+      const R = depth >= 6 ? 3 : 2;
+      const sc = -this._negamax(b, depth - 1 - R, -beta, -beta + 1, 1 - side, ply + 1, deadline);
+      if (this._stop) return 0;
+      if (sc >= beta) return sc;
+    }
+
+    const moves = this._searchMoves(b, side);
+    // 无子可动 = 被将死或困毙，象棋规则下都判负
+    if (moves.length === 0) return -(AISearch.MATE - ply);
+    this._orderSearchMoves(b, moves, ttMove, ply);
+
+    let best = -Infinity, bestCode = -1;
+    for (const m of moves) {
+      const code = this._moveCode(m);
+      const cap = this._makeSearchMove(b, m);
+      const sc = -this._negamax(b, depth - 1, -beta, -alpha, 1 - side, ply + 1, deadline);
+      this._unmakeSearchMove(b, m, cap);
+      if (this._stop) return 0;
+      if (sc > best) { best = sc; bestCode = code; }
+      if (sc > alpha) alpha = sc;
+      if (alpha >= beta) {
+        if (!cap) {
+          this._killer2[ply] = this._killer1[ply];
+          this._killer1[ply] = code;
+          this._hist[code] += depth * depth;
+        }
+        break;
+      }
+    }
+
+    if (tt) {
+      const flag = best <= alpha0 ? AISearch.TT_UPPER : (best >= beta ? AISearch.TT_LOWER : AISearch.TT_EXACT);
+      tt.store(hi, lo, depth, flag, AISearch.scoreToTT(best, ply), bestCode);
     }
     return best;
   }
 
-  _getAIMove() {
-    this._nodes = 0;
-    const all=this._allLegalMoves(this.board,BLACK);
-    if(all.length===0)return null;
-    if(this.difficulty===0){
-      const ord=this._orderMoves(this.board,[...all]);
-      const topN=Math.max(3,Math.floor(ord.length*0.6));
-      return ord[Math.min(Math.floor(Math.random()*topN),ord.length-1)];
+  // 静态搜索：只展开吃子着法，直到局面「平静」或达到层数上限，消除地平线效应。
+  // 被将军时不能「站着不动」，必须把全部着法展开 —— 否则会在地平线上漏掉杀棋与解杀。
+  _quiesce(b, alpha, beta, side, ply, deadline, qdepth) {
+    this._nodes++;
+    if ((this._nodes & 255) === 0 && Date.now() > deadline) { this._stop = true; return 0; }
+
+    const inCheck = this._inCheckCached(b, side);
+    let moves;
+    if (inCheck && qdepth > 1) {
+      moves = this._searchMoves(b, side);
+      if (moves.length === 0) return -(AISearch.MATE - ply);
+    } else {
+      const stand = this._evaluate(b, side);
+      if (qdepth <= 0) return stand;
+      if (stand >= beta) return stand;
+      if (stand > alpha) alpha = stand;
+      moves = this._searchCaptures(b, side);
+      if (moves.length === 0) return stand;
     }
-    if(this.difficulty===1){
-      let bm=all[0],bs=-Infinity;
-      for(const m of this._orderMoves(this.board,[...all])){
-        const s=this._cloneBoard(this.board);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;
-        const sc=this._evaluate(s,BLACK);if(sc>bs){bs=sc;bm=m;}
-      }
-      return bm;
+    this._orderSearchMoves(b, moves, -1, Math.min(ply, CC_MAX_PLY - 1));
+
+    for (const m of moves) {
+      const cap = this._makeSearchMove(b, m);
+      const sc = -this._quiesce(b, -beta, -alpha, 1 - side, ply + 1, deadline, qdepth - 1);
+      this._unmakeSearchMove(b, m, cap);
+      if (this._stop) return 0;
+      if (sc >= beta) return sc;
+      if (sc > alpha) alpha = sc;
     }
-    if(this.difficulty===2){
-      const deadline=Date.now()+CC_HARD_BUDGET_MS;
-      const ord=this._orderMoves(this.board,[...all]).slice(0,30);
-      let bm=ord[0],bs=-Infinity;
-      for(const m of ord){
-        if(Date.now()>deadline)break;
-        const s=this._cloneBoard(this.board);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;
-        const sc=this._minimax(s,3,-Infinity,Infinity,false,BLACK,deadline);if(sc>bs){bs=sc;bm=m;}
-      }
-      return bm;
+    return alpha;
+  }
+
+  // 迭代加深：只有整层搜完才采纳。超时截断的那一层直接丢弃 ——
+  // 被截断的子树返回的是静态评估，等于「白吃子不还手」的乐观值，覆盖上一层会选出坏棋。
+  _searchRoot(b, all, maxDepth, budgetMs, useTT) {
+    const deadline = Date.now() + budgetMs;
+    if (useTT) {
+      if (!this._tt) this._tt = new AISearch.TranspositionTable(CC_TT_SIZE);
+      this._tt.clear();
+      this._useNull = true;
     }
-    // Master：迭代加深 + 3 秒预算。
-    // 改进：① 上一层的最佳着法排到搜索序列首位，提高 α-β 剪枝率；
-    //       ② 候选集随深度逐步放开，避免妙手被固定的 top25 永久截断。
-    const deadline=Date.now()+3000;
-    const ordered=this._orderMoves(this.board,[...all]);
-    let bestMove=ordered[0], prevBest=null;
-    for(let depth=1;depth<=6;depth++){
-      if(Date.now()>deadline)break;
-      // 第一层不裁剪：_orderMoves 只看吃子价值，安静的小子着法会排到很后面，
-      // 固定 top-N 会把「立刻得子 / 唯一解」这类安静着法直接裁掉
-      const limit = depth===1 ? ordered.length : (depth<=3 ? 30 : (depth<=5 ? 40 : ordered.length));
-      const ord=ordered.slice(0,limit);
-      if(prevBest){
-        const i=ord.indexOf(prevBest);
-        if(i>0){ord.splice(i,1);ord.unshift(prevBest);}
-        else if(i<0){ord.pop();ord.unshift(prevBest);}   // 上一层最佳不在候选里 → 强制保留
-      }
-      let bm=ord[0],bs=-Infinity,searched=0;
-      for(const m of ord){
-        if(Date.now()>deadline)break;
-        const s=this._cloneBoard(this.board);s[m.toRow][m.toCol]=s[m.fromRow][m.fromCol];s[m.fromRow][m.fromCol]=null;
-        const sc=this._minimax(s,depth,-Infinity,Infinity,false,BLACK,deadline);
-        if(sc>bs){bs=sc;bm=m;}
+
+    let bestMove = all[0], prevBest = null;
+    for (let depth = 1; depth <= maxDepth; depth++) {
+      if (Date.now() > deadline) break;
+      this._stop = false;
+      const ordered = prevBest ? [prevBest, ...all.filter((m) => m !== prevBest)] : all.slice();
+      let curBest = ordered[0], curScore = -Infinity, searched = 0, alpha = -Infinity;
+      for (const m of ordered) {
+        if (Date.now() > deadline) break;
+        const cap = this._makeSearchMove(b, m);
+        const sc = -this._negamax(b, depth - 1, -Infinity, -alpha, RED, 1, deadline);
+        this._unmakeSearchMove(b, m, cap);
+        if (this._stop) break;
         searched++;
+        if (sc > curScore) { curScore = sc; curBest = m; }
+        if (sc > alpha) alpha = sc;
       }
-      // 只有整层搜完才采纳：被超时截断的那一轮里，_minimax 对没展开的子树直接
-      // 返回静态评估（等于「白吃子不还手」的乐观值），用它覆盖上一层结果会选出坏棋。
-      // depth 1 例外 —— 它是唯一的保底，必须采纳。
-      if(searched===ord.length || depth===1){bestMove=bm;prevBest=bm;}
+      if (this._stop || (searched < ordered.length && depth > 1)) break;
+      bestMove = curBest;
+      prevBest = curBest;
+      if (curScore > AISearch.MATE_BOUND) break;   // 已经算到杀棋，再加深没有意义
     }
     return bestMove;
+  }
+
+  _getAIMove() {
+    const all = this._allLegalMoves(this.board, BLACK);
+    if (all.length === 0) return null;
+
+    if (this.difficulty === 0) {
+      // 简单：三成完全随机，七成 1 层贪心 + 大噪声 —— 会漏防、会白送子
+      if (Math.random() < 0.3) return all[Math.floor(Math.random() * all.length)];
+      let bm = all[0], bs = -Infinity;
+      for (const m of all) {
+        const s = this._cloneBoard(this.board);
+        s[m.toRow][m.toCol] = s[m.fromRow][m.fromCol];
+        s[m.fromRow][m.fromCol] = null;
+        const sc = this._evaluate(s, BLACK) + Math.random() * 150;
+        if (sc > bs) { bs = sc; bm = m; }
+      }
+      return bm;
+    }
+
+    const b = this._cloneBoard(this.board);
+    this._initSearch(b);
+
+    if (this.difficulty === 1) {
+      // 中等：2 层搜索，能看到「吃了会被反吃」；带少量噪声，避免每局走法完全一样
+      let bm = all[0], bs = -Infinity;
+      for (const m of all) {
+        const cap = this._makeSearchMove(b, m);
+        const sc = -this._negamax(b, 1, -Infinity, Infinity, RED, 1, Date.now() + 3000) + (Math.random() - 0.5) * 24;
+        this._unmakeSearchMove(b, m, cap);
+        if (sc > bs) { bs = sc; bm = m; }
+      }
+      return bm;
+    }
+
+    if (this.difficulty === 2) return this._searchRoot(b, all, CC_HARD_MAX_DEPTH, CC_HARD_BUDGET_MS, false);
+    return this._searchRoot(b, all, CC_MASTER_MAX_DEPTH, CC_MASTER_BUDGET_MS, true);
   }
 
   handleClick(mx, my) {
