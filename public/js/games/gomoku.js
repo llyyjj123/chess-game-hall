@@ -252,43 +252,159 @@ class GomokuGame {
     return scored.slice(0, maxMoves);
   }
 
+  _makesFive(board, r, c, player, size) {
+    for (let d = 0; d < 4; d++) {
+      if (this._getLineInfo(r, c, GK_DIRS[d][0], GK_DIRS[d][1], player, board, size).total >= 5) return true;
+    }
+    return false;
+  }
+
+  // 找一个能让 player 直接连五的点
+  _findFive(board, player, candidates, size) {
+    for (const m of candidates) {
+      board[m.row][m.col] = player;
+      const five = this._makesFive(board, m.row, m.col, player, size);
+      board[m.row][m.col] = 0;
+      if (five) return m;
+    }
+    return null;
+  }
+
+  // 找一个能让 player 造出活四的点
+  _findOpenFour(board, player, candidates, size) {
+    for (const m of candidates) {
+      board[m.row][m.col] = player;
+      let four = false;
+      for (let d = 0; d < 4; d++) {
+        const info = this._getLineInfo(m.row, m.col, GK_DIRS[d][0], GK_DIRS[d][1], player, board, size);
+        if (info.total === 4 && info.openEnds === 2) { four = true; break; }
+      }
+      board[m.row][m.col] = 0;
+      if (four) return m;
+    }
+    return null;
+  }
+
+  // 简单档：只按「这一步自己的威胁分」挑，加大幅噪声 —— 会漏防、会走无意义的棋
+  _greedyMove(board, player, candidates, size, noise) {
+    let best = null, bs = -Infinity;
+    for (const m of candidates) {
+      board[m.row][m.col] = player;
+      const s = this._threatScore(m.row, m.col, player, board, size) + Math.random() * noise;
+      board[m.row][m.col] = 0;
+      if (s > bs) { bs = s; best = m; }
+    }
+    return best || candidates[0];
+  }
+
+  // 在 (r,c) 落下 player 后，这一方向上的连子数与两端坐标（VCF 找冲四的堵点要用）
+  _lineEnds(r, c, dr, dc, player, board, size) {
+    let fwd = 0;
+    while (true) {
+      const nr = r + dr * (fwd + 1), nc = c + dc * (fwd + 1);
+      if (nr < 0 || nr >= size || nc < 0 || nc >= size || board[nr][nc] !== player) break;
+      fwd++;
+    }
+    let bwd = 0;
+    while (true) {
+      const nr = r - dr * (bwd + 1), nc = c - dc * (bwd + 1);
+      if (nr < 0 || nr >= size || nc < 0 || nc >= size || board[nr][nc] !== player) break;
+      bwd++;
+    }
+    const fR = r + dr * (fwd + 1), fC = c + dc * (fwd + 1);
+    const bR = r - dr * (bwd + 1), bC = c - dc * (bwd + 1);
+    const fOpen = fR >= 0 && fR < size && fC >= 0 && fC < size && board[fR][fC] === 0;
+    const bOpen = bR >= 0 && bR < size && bC >= 0 && bC < size && board[bR][bC] === 0;
+    return { total: fwd + bwd + 1, fOpen, fR, fC, bOpen, bR, bC };
+  }
+
+  // 连续冲四（VCF）：每一步都造出「对方只能堵」的冲四，一路逼到连五。
+  // 五子棋里最强的战术手段，原实现完全没有 —— 大师档与困难档的主要差距就在这里。
+  _vcf(board, player, size, plyLeft, deadline, counter) {
+    if (plyLeft <= 0 || counter.n <= 0 || Date.now() > deadline) return null;
+    const opp = 3 - player;
+    const cands = this._getCandidates(board, size, 2);
+    for (const m of cands) {
+      if (counter.n <= 0 || Date.now() > deadline) break;
+      counter.n--;
+      board[m.row][m.col] = player;
+      let win = false;
+      const fours = [];
+      for (let d = 0; d < 4; d++) {
+        const e = this._lineEnds(m.row, m.col, GK_DIRS[d][0], GK_DIRS[d][1], player, board, size);
+        if (e.total >= 5) { win = true; break; }
+        if (e.total === 4) {
+          if (e.fOpen && e.bOpen) { win = true; break; }   // 活四：两端都能成五，堵不住
+          if (e.fOpen) fours.push({ row: e.fR, col: e.fC });
+          else if (e.bOpen) fours.push({ row: e.bR, col: e.bC });
+        }
+      }
+      if (win || fours.length >= 2) {   // 双冲四同样堵不住
+        board[m.row][m.col] = 0;
+        return m;
+      }
+      if (fours.length === 1) {
+        const blk = fours[0];
+        board[blk.row][blk.col] = opp;
+        // 对方这一手若直接连五、或反过来造出冲四，这条线就断了
+        let broken = false;
+        for (let d = 0; d < 4; d++) {
+          const e = this._lineEnds(blk.row, blk.col, GK_DIRS[d][0], GK_DIRS[d][1], opp, board, size);
+          if (e.total >= 5 || (e.total === 4 && (e.fOpen || e.bOpen))) { broken = true; break; }
+        }
+        const res = broken ? null : this._vcf(board, player, size, plyLeft - 1, deadline, counter);
+        board[blk.row][blk.col] = 0;
+        if (res) {
+          board[m.row][m.col] = 0;
+          return m;
+        }
+      }
+      board[m.row][m.col] = 0;
+    }
+    return null;
+  }
+
   _minimax(board, depth, alpha, beta, isMax, aiPlayer, size, maxMoves, deadline) {
-    if (depth === 0) return this._evaluateBoard(board, aiPlayer, size);
+    this._nodes = (this._nodes || 0) + 1;
     // 每 64 个节点检查一次时间。
     // 原实现把 nodeCount 按值传递、每层只 +1，于是 (nodeCount & 63) === 0
     // 仅在「深度为 64 的倍数」时成立 —— 而深度上限只有 4，
     // 等于搜索中途的时间检查永远不会触发，3 秒预算形同虚设。
-    this._nodes = (this._nodes || 0) + 1;
     if ((this._nodes & 63) === 0 && Date.now() > deadline) return this._evaluateBoard(board, aiPlayer, size);
+    if (depth <= 0) return this._evaluateBoard(board, aiPlayer, size);
 
-    const humanPlayer = 3 - aiPlayer;
-    const curPlayer = isMax ? aiPlayer : humanPlayer;
+    const curPlayer = isMax ? aiPlayer : 3 - aiPlayer;
     const moves = this._getOrderedMoves(board, curPlayer, size, 2, maxMoves);
-    if (moves.length === 0) return 0;
+    if (moves.length === 0) return this._evaluateBoard(board, aiPlayer, size);
 
+    // 连五是终局：必须立刻返回，否则搜索会继续往下算「对方也连五」，
+    // 把一个已经赢下的局面评估成劣势（原实现没有终局判定，这是个真实的选错棋缺陷）
     if (isMax) {
       let best = -Infinity;
       for (const m of moves) {
-        board[m.row][m.col] = aiPlayer;
-        const val = this._minimax(board, depth - 1, alpha, beta, false, aiPlayer, size, maxMoves, deadline);
+        board[m.row][m.col] = curPlayer;
+        const val = this._makesFive(board, m.row, m.col, curPlayer, size)
+          ? 100000000 - depth
+          : this._minimax(board, depth - 1, alpha, beta, false, aiPlayer, size, maxMoves, deadline);
         board[m.row][m.col] = 0;
-        best = Math.max(best, val);
-        alpha = Math.max(alpha, best);
-        if (beta <= alpha) break;
-      }
-      return best;
-    } else {
-      let best = Infinity;
-      for (const m of moves) {
-        board[m.row][m.col] = humanPlayer;
-        const val = this._minimax(board, depth - 1, alpha, beta, true, aiPlayer, size, maxMoves, deadline);
-        board[m.row][m.col] = 0;
-        best = Math.min(best, val);
-        beta = Math.min(beta, best);
+        if (val > best) best = val;
+        if (best > alpha) alpha = best;
         if (beta <= alpha) break;
       }
       return best;
     }
+    let best = Infinity;
+    for (const m of moves) {
+      board[m.row][m.col] = curPlayer;
+      const val = this._makesFive(board, m.row, m.col, curPlayer, size)
+        ? -100000000 + depth
+        : this._minimax(board, depth - 1, alpha, beta, true, aiPlayer, size, maxMoves, deadline);
+      board[m.row][m.col] = 0;
+      if (val < best) best = val;
+      if (best < beta) beta = best;
+      if (beta <= alpha) break;
+    }
+    return best;
   }
 
   _openingBook(board, size) {
@@ -312,6 +428,7 @@ class GomokuGame {
     const humanPlayer = this.humanColor;
     const board = this.board;
     const startTime = Date.now();
+    const diff = this.difficulty;
 
     const candidates = this._getCandidates(board, size, 2);
     if (candidates.length === 0) return { row: Math.floor(size/2), col: Math.floor(size/2) };
@@ -320,93 +437,79 @@ class GomokuGame {
     const opening = this._openingBook(board, size);
     if (opening) return opening;
 
-    // Immediate win
-    for (const m of candidates) {
-      board[m.row][m.col] = aiPlayer;
-      for (let d = 0; d < 4; d++) {
-        if (this._getLineInfo(m.row, m.col, GK_DIRS[d][0], GK_DIRS[d][1], aiPlayer, board, size).total >= 5) {
-          board[m.row][m.col] = 0; return m;
-        }
+    // 自己能连五就下 —— 任何难度都不会放过
+    const win = this._findFive(board, aiPlayer, candidates, size);
+    if (win) return win;
+
+    // 简单：三成概率漏掉对方的连五，也不会造 / 堵活四，威胁分还带大幅噪声。
+    // 原实现把「必胜 / 必防 / 堵活四 / 造活四」四步全放在所有难度前面，
+    // 结果简单档的防守能力和大师档一样，只是搜索浅一点。
+    if (diff === 0) {
+      if (Math.random() < 0.7) {
+        const block = this._findFive(board, humanPlayer, candidates, size);
+        if (block) return block;
       }
-      board[m.row][m.col] = 0;
+      return this._greedyMove(board, aiPlayer, candidates, size, 200000);
     }
 
-    // Block opponent win
-    for (const m of candidates) {
-      board[m.row][m.col] = humanPlayer;
-      for (let d = 0; d < 4; d++) {
-        if (this._getLineInfo(m.row, m.col, GK_DIRS[d][0], GK_DIRS[d][1], humanPlayer, board, size).total >= 5) {
-          board[m.row][m.col] = 0; return m;
-        }
-      }
-      board[m.row][m.col] = 0;
-    }
+    // 中等及以上：对方的连五必须堵，活四必须堵，能造活四就造
+    const block = this._findFive(board, humanPlayer, candidates, size);
+    if (block) return block;
+    const blockFour = this._findOpenFour(board, humanPlayer, candidates, size);
+    if (blockFour) return blockFour;
+    const makeFour = this._findOpenFour(board, aiPlayer, candidates, size);
+    if (makeFour) return makeFour;
 
-    // Block open-four
-    for (const m of candidates) {
-      board[m.row][m.col] = humanPlayer;
-      for (let d = 0; d < 4; d++) {
-        const info = this._getLineInfo(m.row, m.col, GK_DIRS[d][0], GK_DIRS[d][1], humanPlayer, board, size);
-        if (info.total === 4 && info.openEnds === 2) {
-          board[m.row][m.col] = 0; return m;
-        }
-      }
-      board[m.row][m.col] = 0;
-    }
-
-    // Create open-four
-    for (const m of candidates) {
-      board[m.row][m.col] = aiPlayer;
-      for (let d = 0; d < 4; d++) {
-        const info = this._getLineInfo(m.row, m.col, GK_DIRS[d][0], GK_DIRS[d][1], aiPlayer, board, size);
-        if (info.total === 4 && info.openEnds === 2) {
-          board[m.row][m.col] = 0; return m;
-        }
-      }
-      board[m.row][m.col] = 0;
-    }
-
-    // Iterative deepening with time limit
+    // 四档的时间预算 / 候选数 / 深度上限
     const timeLimits = [200, 500, 1200, 3000];
     const maxMovesList = [6, 10, 12, 16];
-    const timeLimit = timeLimits[this.difficulty] || 300;
-    const deadline = startTime + timeLimit;
-    const maxMoves = maxMovesList[this.difficulty] || 10;
+    const maxDepthList = [2, 3, 5, 8];
+    const deadline = startTime + (timeLimits[diff] || 300);
+    const maxMoves = maxMovesList[diff] || 10;
+    const maxDepth = maxDepthList[diff] || 3;
 
+    if (diff === 3) {
+      // 大师：先找自己的连续冲四杀；找不到再看对方有没有，有就找一手能破掉的
+      const vcf = this._vcf(board, aiPlayer, size, 12, deadline, { n: 20000 });
+      if (vcf) return vcf;
+      const oppVcf = this._vcf(board, humanPlayer, size, 10, deadline, { n: 8000 });
+      if (oppVcf) {
+        for (const m of candidates.slice(0, 24)) {
+          if (Date.now() > deadline) break;
+          board[m.row][m.col] = aiPlayer;
+          const still = this._vcf(board, humanPlayer, size, 10, deadline, { n: 4000 });
+          board[m.row][m.col] = 0;
+          if (!still) return m;
+        }
+      }
+    }
+
+    // 迭代加深：只有整层搜完才采纳（被超时截断的那层返回的是静态评估，覆盖上层会选出坏棋）
     let bestMove = candidates[0];
-    let bestScore = -Infinity;
     let prevBest = null;
-
-    for (let depth = 1; depth <= (this.difficulty >= 2 ? 4 : 2); depth++) {
+    for (let depth = 1; depth <= maxDepth; depth++) {
       if (Date.now() > deadline) break;
-
       const moves = this._getOrderedMoves(board, aiPlayer, size, 2, maxMoves);
-      // 上一层的最佳着法排到首位，提高 α-β 剪枝率。
-      // 注意 _getOrderedMoves 返回的是新对象，只能按坐标匹配。
+      if (moves.length === 0) break;
+      // 上一层的最佳着法排到首位，提高 α-β 剪枝率（按坐标匹配，_getOrderedMoves 返回新对象）
       if (prevBest) {
-        const i = moves.findIndex(m => m.row === prevBest.row && m.col === prevBest.col);
+        const i = moves.findIndex((m) => m.row === prevBest.row && m.col === prevBest.col);
         if (i > 0) { const [x] = moves.splice(i, 1); moves.unshift(x); }
       }
-      let currentBest = moves[0];
-      let currentScore = -Infinity;
-
+      let curBest = moves[0], curScore = -Infinity, searched = 0, alpha = -Infinity;
       for (const m of moves) {
         if (Date.now() > deadline) break;
         board[m.row][m.col] = aiPlayer;
         const score = this._minimax(board, depth - 1, -Infinity, Infinity, false, aiPlayer, size, maxMoves, deadline);
         board[m.row][m.col] = 0;
-
-        if (score > currentScore) {
-          currentScore = score;
-          currentBest = m;
-        }
+        searched++;
+        if (score > curScore) { curScore = score; curBest = m; }
+        if (score > alpha) alpha = score;
       }
-
-      if (currentScore > bestScore || depth <= 2) {
-        bestScore = currentScore;
-        bestMove = currentBest;
-      }
-      prevBest = currentBest;
+      if (searched < moves.length && depth > 1) break;
+      bestMove = curBest;
+      prevBest = curBest;
+      if (curScore >= 90000000) break;   // 已经算到连五，再加深没有意义
     }
 
     return bestMove;

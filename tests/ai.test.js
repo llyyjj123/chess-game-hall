@@ -201,7 +201,7 @@ test('国象：吃过路兵必须确认被吃的是敌兵（回归）', () => {
   assert.doesNotThrow(() => ic._getAIMove());
 });
 
-test('难度分档：大师档必须比困难档搜得更深（回归）', () => {
+test('难度分档：同为 5 层时大师档的搜索量必须明显少于困难档（回归）', () => {
   const { instances } = loadFrontend();
   for (const id of ['chinese-chess', 'chess']) {
     const g = instances[id];
@@ -211,20 +211,65 @@ test('难度分档：大师档必须比困难档搜得更深（回归）', () =>
       ? g._allLegalMoves(g.board, 1, g.castlingRights, g.enPassantTarget)
       : g._allLegalMoves(g.board, 1);
 
-    const maxDepthIn = (budgetMs, useTT) => {
-      let reached = 0;
-      for (let depth = 1; depth <= 12; depth++) {
-        g._initSearch(b);
-        const t0 = Date.now();
-        g._searchRoot(b, all, depth, budgetMs, useTT);
-        if (Date.now() - t0 > budgetMs) break;
-        reached = depth;
-      }
-      return reached;
+    // 固定深度、固定大预算，排除机器快慢的影响：差距来自置换表 + 空着裁剪本身
+    const nodesAt = (useTT) => {
+      g._initSearch(b);
+      g._searchRoot(b, all, 5, 120000, useTT);
+      return g._nodes;
     };
 
-    const hard = maxDepthIn(1500, false);
-    const master = maxDepthIn(3000, true);
-    assert.ok(master > hard, `${id} 大师档深度 ${master} 应大于困难档 ${hard}`);
+    const hard = nodesAt(false);
+    const master = nodesAt(true);
+    assert.ok(
+      master < hard * 0.9,
+      `${id} 同为 5 层，大师档节点数 ${master} 应明显少于困难档 ${hard}`
+    );
   }
+});
+
+/* ── 五子棋 ── */
+
+test('五子棋：中等及以上必须堵住对方的连五（回归）', () => {
+  const { instances } = loadFrontend();
+  const gk = instances.gomoku;
+  for (const diff of [1, 2, 3]) {
+    gk.init();
+    gk.difficulty = diff;
+    // 黑（玩家）已有四子连成一线，只剩 (9,8) 一个空位可连五
+    for (const [r, c] of [[9, 9], [9, 10], [9, 11], [9, 12]]) gk.board[r][c] = 1;
+    gk.board[9][13] = 2;
+    const m = gk._getAIMove();
+    assert.ok(m, `难度 ${diff} 应返回着法`);
+    assert.deepEqual([m.row, m.col], [9, 8], `难度 ${diff} 必须堵住连五`);
+  }
+});
+
+test('五子棋：简单档会漏掉对方的连五（分档回归）', () => {
+  const { instances } = loadFrontend();
+  const gk = instances.gomoku;
+  let missed = 0;
+  for (let i = 0; i < 60; i++) {
+    gk.init();
+    gk.difficulty = 0;
+    for (const [r, c] of [[9, 9], [9, 10], [9, 11], [9, 12]]) gk.board[r][c] = 1;
+    gk.board[9][13] = 2;
+    const m = gk._getAIMove();
+    if (m.row !== 9 || m.col !== 8) missed++;
+  }
+  assert.ok(missed > 0, '简单档 60 次里一次都没漏防，说明分档没有拉开');
+});
+
+test('五子棋：大师档能算出连续冲四杀（VCF）', () => {
+  const { instances } = loadFrontend();
+  const gk = instances.gomoku;
+  gk.init();
+  gk.difficulty = 3;
+  // 白（AI）：横线活三 (9,9)-(9,11) + 右侧两子 (10,12)/(11,12)。
+  // 两端各放一颗黑子，逼成只能走冲四：走 (9,12) 成冲四，黑只能堵 (9,8)，
+  // 随后白走 (12,12) 形成纵向活四即胜。
+  for (const [r, c] of [[9, 9], [9, 10], [9, 11], [10, 12], [11, 12]]) gk.board[r][c] = 2;
+  for (const [r, c] of [[9, 7], [9, 13], [0, 0], [0, 1]]) gk.board[r][c] = 1;
+
+  const m = gk._getAIMove();
+  assert.deepEqual([m.row, m.col], [9, 12], '应先走冲四 (9,12)');
 });
