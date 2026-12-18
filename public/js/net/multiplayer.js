@@ -88,6 +88,7 @@ class MultiplayerManager {
 
     this.socket.on('connect', () => {
       this.connected = true;
+      NetStatus.hide();
       // 断线重连：若原本在房间里，尝试恢复席位
       if (this.roomId) {
         this.socket.emit('rejoin-room', { roomId: this.roomId, playerId: getPlayerId(), seq: this.seq }, (res) => {
@@ -141,6 +142,7 @@ class MultiplayerManager {
 
     this.socket.on('disconnect', () => {
       this.connected = false;
+      NetStatus.show('与服务器断开，正在重连（最多 30 秒）…', 'warn');
       updateMPPanel();
     });
 
@@ -387,14 +389,14 @@ class MultiplayerManager {
 
   /* ── 走子 ── */
   sendMove(moveData) {
-    if (!this.roomId || !this.socket) return;
+    if (!this.roomId || !this.socket || !this.connected) return;
     this.seq += 1;
     this._pendingAction = 'move';   // 被拒时据此回滚本地已落的那一手
     this.socket.emit('move', { roomId: this.roomId, moveData, seq: this.seq });
   }
 
   sendPass() {
-    if (!this.roomId || !this.socket) return;
+    if (!this.roomId || !this.socket || !this.connected) return;
     this.seq += 1;
     this._pendingAction = 'pass';
     this.socket.emit('pass', { roomId: this.roomId, seq: this.seq });

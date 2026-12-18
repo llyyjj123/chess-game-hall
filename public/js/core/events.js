@@ -8,19 +8,8 @@
 //  GLOBAL EVENT HANDLERS
 // ═══════════════════════════════════════════════════════
 
-canvas.addEventListener('click', (e) => {
-  if (!activeGame) return;
-  if (activeGame.reviewing) return;   // 复盘浏览中不接受落子
-
-  const rect = canvas.getBoundingClientRect();
-  // 用逻辑尺寸（CSS 像素）换算，不能用 canvas.width —— 后者已按 DPR 放大
-  const scaleX = (activeGame.boardW || canvas.width) / rect.width;
-  const scaleY = (activeGame.boardH || canvas.height) / rect.height;
-  const mx = (e.clientX - rect.left) * scaleX;
-  const my = (e.clientY - rect.top) * scaleY;
-
-  if (activeGame.handleClick) activeGame.handleClick(mx, my);
-});
+// 棋盘输入（点击 / 拖拽 / 触摸）已迁到 core/pointer.js，
+// 这里不再监听 canvas 的 click —— 否则会与 pointer 事件重复触发两次落子。
 
 document.getElementById('btnNewGame').addEventListener('click', () => {
   if (!activeGame) return;

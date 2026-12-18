@@ -7,9 +7,15 @@ const globals = require('globals');
 const SHARED_GLOBALS = [
   // core/framework.js
   'canvas', 'ctx', 'getBoardXY', 'getDPR', 'setupCanvas', 'availableBoardSize',
-  'themeColors', 'invalidateThemeCache', 'ASSET_VERSION', 'assetUrl',
+  'themeColors', 'invalidateThemeCache', 'ASSET_VERSION', 'assetUrl', 'pickNearest',
   // core/dialog.js
   'Dialog',
+  // core/pointer.js
+  'BoardInput',
+  // core/recover.js
+  'GameRecovery', 'GAME_LABELS',
+  // core/net-status.js
+  'NetStatus',
   // core/prefs.js
   'PREF_PREFIX', 'prefGet', 'prefSet', 'DIFF_LABELS', 'loadDifficulty', 'saveDifficulty',
   'diffButtonsHTML', 'GO_SIZES', 'loadBoardSize', 'saveBoardSize', 'sizeButtonsHTML',

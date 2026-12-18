@@ -74,7 +74,9 @@ class ChineseChessGame {
   _calcSizes() {
     const avail = availableBoardSize(540, 600);
     const COLS = 9, ROWS = 10;
-    this.cellSize = Math.max(16, Math.floor(Math.min(avail.w / (COLS + 1), avail.h / (ROWS + 1))));
+    this.rows = ROWS; this.cols = COLS;
+    this.pointerMode = 'select';   // 先点棋子再点目标（也支持拖拽）
+    this.cellSize = Math.max(20, Math.floor(Math.min(avail.w / (COLS + 1), avail.h / (ROWS + 1))));
     this.padX = Math.floor(this.cellSize * 0.8);
     this.padY = Math.floor(this.cellSize * 0.8);
     this.pieceR = Math.floor(this.cellSize * 0.42);
@@ -643,18 +645,9 @@ class ChineseChessGame {
       const mySideNum = this.mySide === 'red' ? RED : BLACK;
       if (this.currentTurn !== mySideNum) return;
     }
-    const cs = this.cellSize, px = this.padX, py = this.padY;
-    const flip = this.multiplayer && this.mySide === 'black';
-    let br = -1, bc = -1, bd = Infinity;
-    for (let r = 0; r < 10; r++) {
-      for (let c = 0; c < 9; c++) {
-        const vr = flip ? 9 - r : r, vc = flip ? 8 - c : c;
-        const dx = mx - (px + vc * cs), dy = my - (py + vr * cs);
-        const d = Math.sqrt(dx*dx+dy*dy);
-        if (d < bd && d < cs*0.6) { bd = d; br = r; bc = c; }
-      }
-    }
-    if (br < 0) return;
+    const hit = pickNearest(mx, my, this.rows, this.cols);
+    if (!hit) return;
+    const br = hit.row, bc = hit.col;
     if (this.selectedPiece) {
       const match = this.validMoves.find(m => m.toRow === br && m.toCol === bc);
       if (match) { this._executeMove(match); return; }
@@ -702,6 +695,7 @@ class ChineseChessGame {
   }
 
   _scheduleAI() {
+    if (this._restoring) return;   // 恢复快照重放历史时不触发 AI
     this.aiThinking = true;
     updateUI();
 
@@ -856,6 +850,7 @@ class ChineseChessGame {
 
   // 音效：终局播胜负音，否则落子/吃子音，被将时追加提示音
   _soundAfterMove(captured, justMoved) {
+    if (this._restoring) return;   // 恢复快照重放历史时不播音效
     const r = this.gameResult || '';
     const mySide = this.multiplayer ? (this.mySide === 'red' ? RED : BLACK) : RED;
     soundForMove({

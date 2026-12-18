@@ -41,7 +41,9 @@ class GomokuGame {
   _calcSizes() {
     const avail = availableBoardSize(620, 660);
     const bs = this.gkSize;
-    this.cellSize = Math.max(12, Math.floor(Math.min(avail.w / (bs + 0.5), avail.h / (bs + 0.5))));
+    this.rows = bs; this.cols = bs;
+    this.pointerMode = 'place';    // 直接落子（拖拽松手即落）
+    this.cellSize = Math.max(16, Math.floor(Math.min(avail.w / (bs + 0.5), avail.h / (bs + 0.5))));
     this.padX = this.cellSize;
     this.padY = this.cellSize;
     this.stoneR = Math.floor(this.cellSize * 0.44);
@@ -56,17 +58,9 @@ class GomokuGame {
   handleClick(mx, my) {
     if (this.gameOver || this.aiThinking) return;
     if (this.multiplayer && this.currentPlayer !== (this.mySide === 'black' ? 1 : 2)) return;
-    const cs = this.cellSize, px = this.padX, py = this.padY;
-    // Find nearest grid point
-    let br = -1, bc = -1, bd = Infinity;
-    for (let r = 0; r < this.gkSize; r++) {
-      for (let c = 0; c < this.gkSize; c++) {
-        const dx = mx - (px + c * cs), dy = my - (py + r * cs);
-        const d = Math.sqrt(dx*dx+dy*dy);
-        if (d < bd && d < cs * 0.48) { bd = d; br = r; bc = c; }
-      }
-    }
-    if (br < 0 || this.board[br][bc] !== 0) return;
+    const hit = pickNearest(mx, my, this.rows, this.cols);
+    if (!hit || this.board[hit.row][hit.col] !== 0) return;
+    const br = hit.row, bc = hit.col;
 
     this._placeStone(br, bc, this.currentPlayer);
     if (this.multiplayer) {
@@ -102,6 +96,7 @@ class GomokuGame {
 
   // 五子棋无吃子，只在终局播胜负音
   _soundAfterMove(player) {
+    if (this._restoring) return;   // 恢复快照重放历史时不播音效
     const r = this.gameResult || '';
     soundForMove({
       gameOver: this.gameOver,
@@ -516,6 +511,7 @@ class GomokuGame {
   }
 
   _scheduleAI() {
+    if (this._restoring) return;   // 恢复快照重放历史时不触发 AI
     this.aiThinking = true;
     updateUI();
 
