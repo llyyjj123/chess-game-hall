@@ -12,6 +12,16 @@ const ctx = canvas.getContext('2d');
 
 let getBoardXY; // function(row, col) => {x, y} — set by each game
 
+// ── 静态资源版本号 ────────────────────────────────────────────────
+// 所有资源 URL 统一带 ?v=，配合服务端的 immutable 强缓存（见 server.js）。
+// 改动 public/ 下任何资源后递增此版本号即可让旧缓存失效。
+// 注意：ai/worker.js 里有一份同名常量（Worker 访问不到主线程全局），改这里要同步改那边。
+const ASSET_VERSION = '2.0.0';
+
+function assetUrl(path) {
+  return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'v=' + ASSET_VERSION;
+}
+
 // ── 高清屏（DPR）适配 ────────────────────────────────────────────
 // 原实现直接把 CSS 像素写进 canvas.width，在 Retina / 手机上后备缓冲
 // 被拉伸，棋盘发虚。现在按 devicePixelRatio 放大后备缓冲，再用

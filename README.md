@@ -88,10 +88,20 @@
 ### 1. 前端零依赖、零构建
 
 没有 webpack / vite / rollup，`package.json` 里也没有任何前端依赖。`public/` 下的文件改完刷新浏览器就能看到效果，
-不需要等编译。整个前端 225 KB，`index.html` 只有 3.5 KB。
+不需要等编译。
 
 代价是不使用 ES Module —— 因为四个游戏类共享十余个可变全局状态，强转模块化等于重写一遍。
-这里选择了「可读性够用 + 零风险」，用传统 `<script>` 按序加载。
+这里选择了「可读性够用 + 零风险」，用传统 `<script defer>` 按序加载。
+
+首屏进一步做了按需加载与强缓存（实测）：
+
+| | 首屏请求 | 首屏体积（gzip） |
+|---|---|---|
+| 平台层（core / ai / net / main + 合并后的 `app.css`） | 16 个 | 约 33 KB |
+| 棋种脚本（四个，合计约 190 KB） | 切到哪个才注入哪个 | 象棋 15 KB / 五子棋 10 KB / 国象 20 KB / 围棋 12 KB |
+| socket.io 客户端（156 KB） | 点「创建 / 加入房间」才注入 | 约 37 KB |
+
+资源 URL 统一带 `?v=`，服务端下发 `immutable` 强缓存，二次访问不再发协商请求。
 
 ### 2. AI 全部在浏览器本地运行
 
@@ -311,36 +321,44 @@ npm start
 ├── docs/                     README 用的截图与架构图
 └── public/                   ← 静态资源根目录（唯一对外暴露的部分）
     ├── index.html
+    ├── favicon.svg
     ├── css/
-    │   ├── tokens.css        设计变量：字体/间距/圆角标尺 + 深浅双主题
-    │   ├── base.css          重置、排版、页面骨架
-    │   ├── layout.css        主容器、棋盘区、侧栏
-    │   ├── components.css    标签页、按钮、棋谱、吃子、联机、复盘
-    │   └── responsive.css    断点覆盖（必须最后加载）
+    │   └── app.css           样式合集：tokens → base → layout → components → responsive
     └── js/
-        ├── main.js           入口：注册游戏并启动
+        ├── main.js           入口：启动默认棋种
         ├── core/
-        │   ├── framework.js  画布、DPR 适配、棋盘尺寸、主题取色
+        │   ├── framework.js  画布、DPR 适配、棋盘尺寸、主题取色、资源版本号
         │   ├── prefs.js      偏好持久化（难度 / 棋盘尺寸 / 音效）
         │   ├── sound.js      Web Audio 音效合成
         │   ├── theme.js      深浅主题切换
         │   ├── anim.js       动画引擎
-        │   ├── platform.js   游戏注册表与侧栏渲染
+        │   ├── dialog.js     应用内对话框与轻提示（替代原生 alert / confirm）
+        │   ├── platform.js   游戏注册表、棋种按需加载、侧栏渲染
         │   └── events.js     全局事件绑定、复盘浏览
+        ├── ai/
+        │   ├── search.js     Zobrist 键 / 置换表
+        │   ├── engine.js     Worker 调度
+        │   └── worker.js     搜索线程（棋种脚本按需 importScripts）
         ├── net/
-        │   └── multiplayer.js  房间、走子、重连、计时
-        └── games/
+        │   └── multiplayer.js  房间、走子、重连、计时（socket.io 客户端按需加载）
+        └── games/            ← 首屏不加载，切到哪个棋种才注入哪个
             ├── chinese-chess.js
             ├── gomoku.js
             ├── chess.js
             └── go.js
 ```
 
-**两个加载顺序上的注意点**（都写在了对应文件的注释里）：
+**加载与缓存上的几个约定**：
 
-- `responsive.css` **必须最后加载** —— 它覆盖 `layout.css` / `components.css` 的同名声明，
-  提前加载会被反向覆盖，移动端直接破版
-- 前端脚本以传统 `<script>` 按序加载，共享全局作用域，**顺序有依赖，不要随意调换**
+- 首屏只加载平台层（`core/*`、`ai/search.js`、`ai/engine.js`、`net/*`、`main.js`），
+  四个棋种脚本由 `platform.js` 的 `loadGameScript()` 按需注入，脚本末尾自行 `registerGame()`；
+  socket.io 客户端（156KB）只在点「创建 / 加入房间」时才注入
+- 前端脚本用 `<script defer>` 按序加载，共享全局作用域，**顺序有依赖，不要随意调换**
+- `css/app.css` 是合并后的单文件，内部顺序为 tokens → base → layout → components → responsive，
+  **responsive 段必须保持在最后** —— 它覆盖前面各段的同名声明，提前会反向覆盖，移动端直接破版
+- 所有资源 URL 带 `?v=<版本号>`（常量在 `core/framework.js` 的 `ASSET_VERSION`，
+  Worker 里另有一份同名常量需同步），服务端据此下发 `immutable` 强缓存；
+  **改动 `public/` 下任何资源后必须递增版本号**，否则老用户会继续命中旧缓存
 
 ---
 

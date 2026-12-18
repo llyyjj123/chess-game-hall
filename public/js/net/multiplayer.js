@@ -36,6 +36,29 @@ function fmtClock(ms) {
   return m + ':' + (s < 10 ? '0' : '') + s;
 }
 
+// socket.io 客户端按需加载：本地对局完全不拉这 156KB（gzip 后约 37KB），
+// 只有真正点「创建房间 / 加入房间」时才注入脚本。
+let socketIOPromise = null;
+function loadSocketIO() {
+  if (typeof io === 'function') return Promise.resolve();
+  if (socketIOPromise) return socketIOPromise;
+  socketIOPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/socket.io/socket.io.js';
+    s.onload = () => {
+      if (typeof io === 'function') resolve();
+      else { socketIOPromise = null; reject(new Error('socket.io 客户端未就绪')); }
+    };
+    s.onerror = () => {
+      socketIOPromise = null;
+      s.remove();
+      reject(new Error('socket.io 客户端加载失败'));
+    };
+    document.head.appendChild(s);
+  });
+  return socketIOPromise;
+}
+
 class MultiplayerManager {
   constructor() {
     this.socket = null;
@@ -57,8 +80,10 @@ class MultiplayerManager {
   }
 
   /* ── 连接与事件 ── */
-  connect() {
+  async connect() {
     if (this.socket) return;
+    await loadSocketIO();
+    if (this.socket) return;   // 并发调用时只建一个连接
     this.socket = io();
 
     this.socket.on('connect', () => {
@@ -67,7 +92,7 @@ class MultiplayerManager {
       if (this.roomId) {
         this.socket.emit('rejoin-room', { roomId: this.roomId, playerId: getPlayerId(), seq: this.seq }, (res) => {
           if (!res || res.error) {
-            alert('房间已失效：' + ((res && res.error) || '未知原因'));
+            Dialog.alert('房间已失效：' + ((res && res.error) || '未知原因'), { title: '房间已失效' });
             this.roomId = null;
             if (activeGame) { activeGame.multiplayer = false; activeGame.mySide = null; }
           } else {
@@ -78,7 +103,7 @@ class MultiplayerManager {
             if (activeGame && Array.isArray(res.moves) && res.moves.length) {
               if (activeGame.moveHistory && activeGame.moveHistory.length === 0) {
                 // 页面刷新过：本地没有历史，无法按「对手着法」回放（会把己方着法也当对手的）
-                alert('断线期间对局状态已丢失，需要重新开局');
+                Dialog.alert('断线期间对局状态已丢失，需要重新开局', { title: '无法恢复对局' });
                 this.leaveRoom();
                 return;
               }
@@ -169,7 +194,7 @@ class MultiplayerManager {
         const msg = reason === 'not-your-turn' ? '还没轮到你走棋'
                   : reason === 'bad-seq'      ? '与对手局面不同步，建议退出房间重新开局'
                   : '走子被服务器拒绝';
-        alert('走子失败：' + msg);
+        Dialog.toast('走子失败：' + msg, { type: 'error', duration: 5000 });
       }
       updateMPPanel();
     });
@@ -225,15 +250,16 @@ class MultiplayerManager {
         activeGame.mySide = null;
         activeGame.opponentSide = null;
       }
-      alert('对手已离开房间');
+      Dialog.alert('对手已离开房间', { title: '对局结束' });
       updateMPPanel();
       updateUI();
     });
 
     this.socket.on('rematch-request', () => {
-      if (confirm('对手请求再来一局，是否接受？')) {
-        this.socket.emit('rematch-accept', { roomId: this.roomId });
-      }
+      Dialog.confirm('对手请求再来一局，是否接受？', { title: '再来一局', okText: '接受', cancelText: '拒绝' })
+        .then((ok) => {
+          if (ok) this.socket.emit('rematch-accept', { roomId: this.roomId });
+        });
     });
 
     this.socket.on('opponent-resigned', () => {
@@ -251,16 +277,16 @@ class MultiplayerManager {
     });
 
     this.socket.on('draw-offer', () => {
-      if (confirm('对手提议和棋，是否同意？')) {
-        this.socket.emit('draw-accept', { roomId: this.roomId });
-      } else {
-        // 必须显式告知服务端，否则 pendingDraw 一直挂着，对方以为你还在考虑
-        this.socket.emit('draw-decline', { roomId: this.roomId });
-      }
+      Dialog.confirm('对手提议和棋，是否同意？', { title: '和棋提议', okText: '同意', cancelText: '拒绝' })
+        .then((ok) => {
+          // 必须显式告知服务端结果（关掉对话框也算拒绝），否则 pendingDraw 一直挂着，
+          // 对方以为你还在考虑
+          this.socket.emit(ok ? 'draw-accept' : 'draw-decline', { roomId: this.roomId });
+        });
     });
 
     this.socket.on('draw-declined', () => {
-      alert('对手拒绝了和棋提议');
+      Dialog.toast('对手拒绝了和棋提议', { duration: 4000 });
     });
 
     this.socket.on('draw-agreed', () => {
@@ -310,12 +336,17 @@ class MultiplayerManager {
   }
 
   /* ── 房间操作 ── */
-  createRoom(gameType) {
+  async createRoom(gameType) {
     if (this.roomId) return;              // 防连点：已在房间里就不要再建一个，否则旧房间会被遗弃
-    this.connect();
     this.gameType = gameType;
+    try {
+      await this.connect();
+    } catch (err) {
+      Dialog.alert('无法连接服务器：' + ((err && err.message) || '未知错误'), { title: '连接失败' });
+      return;
+    }
     this.socket.emit('create-room', { gameType, playerId: getPlayerId() }, (res) => {
-      if (!res || res.error) { alert((res && res.error) || '创建失败'); return; }
+      if (!res || res.error) { Dialog.alert((res && res.error) || '创建失败', { title: '创建房间' }); return; }
       // 建房前必须清空本地棋盘：等待对手期间本地还能落子（会触发本地 AI），
       // 若带着残局开局，第一次 hash-check 就会判「局面不一致」终止对局
       if (activeGame) activeGame.newGame();
@@ -327,11 +358,16 @@ class MultiplayerManager {
     });
   }
 
-  joinRoom(roomId, gameType) {
-    this.connect();
+  async joinRoom(roomId, gameType) {
     this.gameType = gameType;
+    try {
+      await this.connect();
+    } catch (err) {
+      Dialog.alert('无法连接服务器：' + ((err && err.message) || '未知错误'), { title: '连接失败' });
+      return;
+    }
     this.socket.emit('join-room', { roomId: roomId.toUpperCase(), gameType, playerId: getPlayerId() }, (res) => {
-      if (!res || res.error) { alert((res && res.error) || '加入失败'); return; }
+      if (!res || res.error) { Dialog.alert((res && res.error) || '加入失败', { title: '加入房间' }); return; }
       this.roomId = res.roomId;
       this.mySide = res.side;
       // 对手方由服务端下发，不再在客户端手写映射（原先对五子棋/围棋是错的）
@@ -378,7 +414,7 @@ class MultiplayerManager {
   offerDraw() {
     if (!this.roomId || !this.socket) return;
     this.socket.emit('draw-offer', { roomId: this.roomId });
-    alert('和棋请求已发送，等待对手回复...');
+    Dialog.toast('和棋请求已发送，等待对手回复…', { duration: 4000 });
   }
 
   leaveRoom() {

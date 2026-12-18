@@ -1,30 +1,21 @@
 /* ===============================================================
    js/main.js
-   入口 · 注册游戏并启动
-   自 index.html 第 3322-3345 行原样搬移，逻辑未作任何改动。
+   入口 · 启动默认棋种
+   棋种不再在这里静态注册：改由 core/platform.js 的 loadGameScript()
+   在切换棋种时按需注入脚本，脚本加载完自行调用 registerGame()。
    =============================================================== */
 
-// ===================================================================
-//  REGISTER ALL GAMES & INITIALIZE
-// ===================================================================
-
-registerGame('chinese-chess', ChineseChessGame);
-registerGame('gomoku', GomokuGame);
-registerGame('chess', ChessGame);
-registerGame('go', GoGame);
-
-// Bind pass button for Go (delegated)
+// 围棋「停一手」按钮由 extraActions 动态渲染，用事件委托绑定。
+// 注意不能写 activeGame instanceof GoGame —— 围棋脚本未加载时该类不存在，会直接 ReferenceError。
 document.getElementById('extraActions').addEventListener('click', (e) => {
-  if (e.target.id === 'btnPass' && activeGame instanceof GoGame) {
+  if (e.target.id === 'btnPass' && activeGameId === 'go' && activeGame) {
     activeGame.pass();
   }
 });
 
-// Start with Chinese Chess
+// 默认进入象棋
 requestAnimationFrame(() => switchGame('chinese-chess'));
 
 console.log('🎮 棋类游戏大厅已就绪');
 console.log('   🏯 象棋 | ⚫ 五子棋 | ♟️ 国际象棋 | 🌿 围棋');
 console.log('   快捷键: N=新游戏 U=悔棋 Esc=取消选择');
-
-// ===================================================================

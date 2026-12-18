@@ -15,6 +15,7 @@ const FILES = [
   'core/prefs.js',
   'core/sound.js',
   'core/anim.js',
+  'core/dialog.js',
   'core/platform.js',
   'core/events.js',
   'core/theme.js',
@@ -141,13 +142,22 @@ function loadWorker() {
   const ctx = vm.createContext(sandbox);
   sandbox.importScripts = (...paths) => {
     for (const p of paths) {
-      const file = path.join(JS_DIR, p.replace('../', ''));
+      // 资源 URL 带 ?v= 版本串，先去掉查询串再落到磁盘路径
+      const file = path.join(JS_DIR, p.replace('../', '').split('?')[0]);
       vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: p });
     }
   };
   vm.runInContext(fs.readFileSync(path.join(JS_DIR, 'ai/worker.js'), 'utf8'), ctx, {
     filename: 'ai/worker.js',
   });
+  // worker.js 现在只预载 search.js，棋种脚本改为按需 importScripts；
+  // 测试里直接把四个棋种装进上下文，保持 Ctor() 可用
+  sandbox.importScripts(
+    '../games/chinese-chess.js',
+    '../games/gomoku.js',
+    '../games/chess.js',
+    '../games/go.js'
+  );
   return {
     send(data) {
       posted.length = 0;

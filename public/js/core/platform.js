@@ -12,18 +12,84 @@ let activeGame = null;
 let activeGameId = null;
 const gameInstances = {};
 
+// 棋种脚本按需加载：index.html 不再预置四个棋种，切到哪个才拉哪个
+// （四个棋种合计约 190KB，首屏只需要象棋）。
+const GAME_SOURCES = {
+  'chinese-chess': 'js/games/chinese-chess.js',
+  'gomoku': 'js/games/gomoku.js',
+  'chess': 'js/games/chess.js',
+  'go': 'js/games/go.js',
+};
+const gameLoadings = {};
+let switchSeq = 0;
+
 function registerGame(id, GameClass) {
   gameInstances[id] = new GameClass(canvas, ctx);
 }
 
-function switchGame(gameId) {
+// 注入棋种脚本；脚本末尾会自行调用 registerGame() 完成注册
+function loadGameScript(id) {
+  if (gameInstances[id]) return Promise.resolve();
+  if (gameLoadings[id]) return gameLoadings[id];
+  const src = GAME_SOURCES[id];
+  if (!src) return Promise.reject(new Error('未知棋种: ' + id));
+  gameLoadings[id] = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = assetUrl(src);
+    s.onload = () => {
+      if (gameInstances[id]) { resolve(); return; }
+      delete gameLoadings[id];
+      reject(new Error(src + ' 已加载但未注册棋种'));
+    };
+    s.onerror = () => {
+      delete gameLoadings[id];
+      s.remove();
+      reject(new Error('加载失败: ' + src));
+    };
+    document.head.appendChild(s);
+  });
+  return gameLoadings[id];
+}
+
+// 加载期间禁用标签页，避免连点触发多次切换
+function setTabsLoading(loading, pendingId) {
+  document.querySelectorAll('.tab-btn').forEach((b) => {
+    b.disabled = loading;
+    b.classList.toggle('is-loading', loading && b.dataset.game === pendingId);
+  });
+}
+
+async function switchGame(gameId) {
   if (activeGameId === gameId) return;
   // 联机对局中切换棋种必须退出房间：否则你还留在房间里，但 activeGame 已经换成别的棋种，
   // 对手那边仍在下原来的棋 —— 双方棋盘错位，而且对手完全不知道你切走了。
   if (typeof mp !== 'undefined' && mp.roomId) {
-    if (!confirm('你正在联机对局中，切换棋种将退出房间并通知对手。确定吗？')) return;
+    const ok = await Dialog.confirm('你正在联机对局中，切换棋种将退出房间并通知对手。确定吗？', {
+      title: '切换棋种', okText: '退出并切换', cancelText: '继续对局',
+    });
+    if (!ok) return;
     mp.leaveRoom();
   }
+
+  const seq = ++switchSeq;
+  if (!gameInstances[gameId]) {
+    setTabsLoading(true, gameId);
+    const statusEl = document.getElementById('statusText');
+    if (statusEl) statusEl.textContent = '加载中…';
+    try {
+      await loadGameScript(gameId);
+    } catch (err) {
+      console.error('[platform] 棋种加载失败:', err);
+      if (seq === switchSeq) {
+        setTabsLoading(false);
+        Dialog.alert('棋种加载失败，请检查网络后重试。', { title: '加载失败' });
+      }
+      return;
+    }
+    if (seq !== switchSeq) return;   // 加载期间又切了别的棋种，放弃这一次
+  }
+  setTabsLoading(false);
+
   if (activeGame && activeGame.reviewing) activeGame.exitReview();   // 切换前退出复盘，避免留下历史局面
   if (activeGame && activeGame.cleanup) activeGame.cleanup();
 
@@ -146,7 +212,10 @@ function updateUI() {
   extraEl.innerHTML = extraHTML;
   extraEl.style.display = extraHTML ? '' : 'none';
   const resignBtn = document.getElementById('btnResign');
-  if (resignBtn) resignBtn.onclick = () => { if (confirm('确定认输？')) activeGame.resign(); };
+  if (resignBtn) resignBtn.onclick = () => {
+    Dialog.confirm('确定认输？', { title: '认输', okText: '认输', cancelText: '继续对局' })
+      .then((ok) => { if (ok) activeGame.resign(); });
+  };
   const drawBtn2 = document.getElementById('btnDraw');
   if (drawBtn2) drawBtn2.onclick = () => mp.offerDraw();
   const rematchBtn = document.getElementById('btnRematch');
