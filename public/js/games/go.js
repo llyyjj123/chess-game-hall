@@ -15,6 +15,8 @@ class GoGame {
   }
 
   init() {
+    this._reviewLive = null;
+    this._reviewPly = null;
     this.boardSize = loadBoardSize(9);
     // 原先从未给 difficulty 赋值（undefined），而面板默认高亮「中等」——
     // 两者不一致，实际按最弱逻辑运行。这里补上并从偏好读取。
@@ -125,8 +127,8 @@ class GoGame {
   }
 
   _placeStone(r, c) {
-    const boardBefore = this.board.map(row => row.slice());
-    // 记录落子前的完整状态，悔棋时直接还原
+    // 记录落子前的最少状态（悔棋还原用），不再整盘克隆：
+    // 被提的子逐颗记进 captured，棋盘倒推即可还原
     const koBefore = this.koPoint ? { ...this.koPoint } : null;
     const blackBefore = this.blackPrisoners;
     const whiteBefore = this.whitePrisoners;
@@ -135,13 +137,14 @@ class GoGame {
     sim[r][c] = this.currentPlayer;
     const opp = 3 - this.currentPlayer;
     let captures = 0;
+    const captured = [];
 
     // Remove captured opponent groups
     for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
       const nr = r + dr, nc = c + dc;
       if (nr >= 0 && nr < this.boardSize && nc >= 0 && nc < this.boardSize) {
         if (sim[nr][nc] === opp && !this._groupHasLiberty(sim, nr, nc, opp)) {
-          captures += this._removeGroup(sim, nr, nc, opp);
+          captures += this._removeGroup(sim, nr, nc, opp, captured);
         }
       }
     }
@@ -173,10 +176,10 @@ class GoGame {
     this._updatePrisonerDisplay();
 
     this.lastMove = { row: r, col: c };
-    // 历史里存「落子前」的完整状态：悔棋直接还原。
-    // 原实现只把落子点清零，被提的子、提子数、passCount、劫点全部丢失。
+    // 历史只存着法、被提子列表与落子前的计数状态：悔棋逐颗还原被提的子，
+    // 不再整盘克隆（原实现每手存 19×19 整盘数组）
     this.moveHistory.push({
-      row: r, col: c, player: this.currentPlayer, boardBefore,
+      row: r, col: c, player: this.currentPlayer, captured,
       koPointBefore: koBefore,
       blackPrisonersBefore: blackBefore,
       whitePrisonersBefore: whiteBefore,
@@ -191,7 +194,7 @@ class GoGame {
     this._soundAfterMove(this.currentPlayer, captures);
   }
 
-  _removeGroup(b, r, c, player) {
+  _removeGroup(b, r, c, player, out) {
     const visited = new Set();
     const stack = [{r, c}];
     let count = 0;
@@ -201,6 +204,7 @@ class GoGame {
       if (visited.has(key)) continue;
       visited.add(key);
       b[cr][cc] = 0;
+      if (out) out.push({ row: cr, col: cc, player });
       count++;
       for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
         const nr = cr + dr, nc = cc + dc;
@@ -218,7 +222,6 @@ class GoGame {
   _recordPass() {
     this.moveHistory.push({
       pass: true, row: -1, col: -1, player: this.currentPlayer,
-      boardBefore: this.board.map((row) => row.slice()),
       koPointBefore: this.koPoint ? { ...this.koPoint } : null,
       blackPrisonersBefore: this.blackPrisoners,
       whitePrisonersBefore: this.whitePrisoners,
@@ -815,13 +818,20 @@ class GoGame {
     updateUI();
   }
 
+  // 把一手棋在盘面上倒推回去（复盘 / 悔棋共用）
+  _undoEntryOnBoard(b, e) {
+    if (e.pass) return;
+    b[e.row][e.col] = 0;
+    if (e.captured) for (const s of e.captured) b[s.row][s.col] = s.player;
+  }
+
   undo() {
     if (this.gameOver || this.aiThinking || this.moveHistory.length < 2) return 0;
     if (this.reviewing) this.exitReview();   // 复盘中悔棋会污染实时棋盘
     for (let i = 0; i < 2; i++) {
       const entry = this.moveHistory.pop();
-      // 还原落子前的完整局面：棋盘、被提的子、提子数、劫点、passCount 一起还原
-      this.board = entry.boardBefore;
+      // 还原落子前的状态：倒推棋盘并恢复被提的子、提子数、劫点、passCount
+      this._undoEntryOnBoard(this.board, entry);
       this.koPoint = entry.koPointBefore;
       this.blackPrisoners = entry.blackPrisonersBefore;
       this.whitePrisoners = entry.whitePrisonersBefore;
@@ -975,10 +985,17 @@ class GoGame {
     if (!this._reviewLive) return;
     const n = Math.max(0, Math.min(k, this.moveHistory.length));
     this._reviewPly = n;
-    this.board = (n < this.moveHistory.length && this.moveHistory[n].boardBefore)
-      ? this.moveHistory[n].boardBefore
-      : this._reviewLive.board;
+    this.board = this._boardAt(n);
     this.render();
+  }
+
+  // 从实时盘面出发，把第 n-1 手到第 k 手逐手倒推回去（含提子还原），得到第 k 手后的局面
+  _boardAt(k) {
+    const n = this.moveHistory.length;
+    if (k >= n) return this._reviewLive.board;
+    const b = this._reviewLive.board.map((row) => row.slice());
+    for (let i = n - 1; i >= k; i--) this._undoEntryOnBoard(b, this.moveHistory[i]);
+    return b;
   }
 
   exitReview() {
@@ -1068,7 +1085,7 @@ class GoGame {
   revertLastMove() {
     if (this.moveHistory.length === 0) return;
     const entry = this.moveHistory.pop();
-    this.board = entry.boardBefore;
+    this._undoEntryOnBoard(this.board, entry);
     this.koPoint = entry.koPointBefore;
     this.blackPrisoners = entry.blackPrisonersBefore;
     this.whitePrisoners = entry.whitePrisonersBefore;

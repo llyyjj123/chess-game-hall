@@ -248,6 +248,8 @@ function updateUI() {
   if (typeof updateReviewUI === 'function') updateReviewUI();
   // 单机计时显隐（进入 / 离开联机房间时同步）
   if (typeof LocalClock !== 'undefined') LocalClock.sync();
+  // 棋谱导入导出按钮显隐（仅象棋 / 国际象棋单机对局显示）
+  if (typeof ReplayIO !== 'undefined') ReplayIO.sync();
 }
 
 function updateMoveLog(moveText) {

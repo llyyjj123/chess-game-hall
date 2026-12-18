@@ -18,6 +18,8 @@ class GomokuGame {
   }
 
   init() {
+    this._reviewLive = null;
+    this._reviewPly = null;
     this.gkSize = GK_SIZE;
     this.board = Array.from({length: this.gkSize}, () => Array(this.gkSize).fill(0));
     this.currentPlayer = 1;
@@ -75,10 +77,10 @@ class GomokuGame {
   }
 
   _placeStone(r, c, player) {
-    const boardBefore = this.board.map(row => row.slice());
     this.board[r][c] = player;
     this.lastMove = { row: r, col: c };
-    this.moveHistory.push({ row: r, col: c, player, boardBefore });
+    // 历史只存着法与落子方；悔棋 / 复盘直接改棋盘，不再每手克隆整盘
+    this.moveHistory.push({ row: r, col: c, player });
 
     currentRenderFn = () => this.render();
     const from = getBoardXY(r, c);
@@ -688,10 +690,20 @@ class GomokuGame {
     if (!this._reviewLive) return;
     const n = Math.max(0, Math.min(k, this.moveHistory.length));
     this._reviewPly = n;
-    this.board = (n < this.moveHistory.length && this.moveHistory[n].boardBefore)
-      ? this.moveHistory[n].boardBefore
-      : this._reviewLive.board;
+    this.board = this._boardAt(n);
     this.render();
+  }
+
+  // 从实时盘面出发，把第 n-1 手到第 k 手逐手拿掉，得到第 k 手后的局面
+  _boardAt(k) {
+    const n = this.moveHistory.length;
+    if (k >= n) return this._reviewLive.board;
+    const b = this._reviewLive.board.map((row) => row.slice());
+    for (let i = n - 1; i >= k; i--) {
+      const e = this.moveHistory[i];
+      b[e.row][e.col] = 0;
+    }
+    return b;
   }
 
   exitReview() {

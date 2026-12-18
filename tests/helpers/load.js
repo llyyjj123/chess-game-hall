@@ -22,6 +22,7 @@ const FILES = [
   'core/assist.js',
   'core/clock.js',
   'core/recover.js',
+  'core/record.js',
   'core/net-status.js',
   'core/a11y.js',
   'core/theme.js',
