@@ -17,6 +17,7 @@ class GoGame {
   init() {
     this._reviewLive = null;
     this._reviewPly = null;
+    this.spectating = false;
     this.boardSize = loadBoardSize(9);
     // 原先从未给 difficulty 赋值（undefined），而面板默认高亮「中等」——
     // 两者不一致，实际按最弱逻辑运行。这里补上并从偏好读取。
@@ -854,33 +855,36 @@ class GoGame {
     return null;
   }
 
-  applyOpponentMove(data) {
+  applyOpponentMove(data, side) {
     if (this.gameOver) return;
     if (data.row < 0 || data.row >= this.boardSize || data.col < 0 || data.col >= this.boardSize) return;
     if (this.board[data.row][data.col] !== 0) return;
     if (this.koPoint && this.koPoint.row === data.row && this.koPoint.col === data.col) return;
-    const oppNum = this.mySide === 'black' ? 2 : 1;
-    if (this._isSuicide(data.row, data.col, oppNum)) return;   // 与 handleClick 的校验保持一致
-    this.currentPlayer = oppNum;
+    // 观战 / 服务端下发带 side 时按真实落子方落子；否则按「我方对面」推算
+    const myNum = this.mySide === 'black' ? 1 : 2;
+    const mover = side ? (side === 'black' ? 1 : 2) : (3 - myNum);
+    if (this._isSuicide(data.row, data.col, mover)) return;   // 与 handleClick 的校验保持一致
+    this.currentPlayer = mover;
     this._placeStone(data.row, data.col);
     // 必须把回合交还己方（与 applyOpponentPass 一致）。
     // 原实现落完子就结束，currentPlayer 停在对手颜色上，
     // handleClick 的 `currentPlayer !== 我方` 永远成立 → 联机围棋对手走第一手后直接死锁。
-    this.currentPlayer = this.mySide === 'black' ? 1 : 2;
+    this.currentPlayer = 3 - mover;
     this.render();
     updateUI();
   }
 
-  applyOpponentPass() {
+  applyOpponentPass(side) {
     if (this.gameOver) return;
-    const oppNum = this.mySide === 'black' ? 2 : 1;
-    this.currentPlayer = oppNum;
+    const myNum = this.mySide === 'black' ? 1 : 2;
+    const mover = side ? (side === 'black' ? 1 : 2) : (3 - myNum);
+    this.currentPlayer = mover;
     this._recordPass();
     if (this.passCount >= 2) {
       this._endGame();
       return;
     }
-    this.currentPlayer = this.mySide === 'black' ? 1 : 2;
+    this.currentPlayer = 3 - mover;
     updateUI();
     this.render();
   }
@@ -1072,6 +1076,7 @@ class GoGame {
   getStatusText() {
     if (this.gameOver) return this.gameResult;
     if (this.aiThinking) return '电脑思考中…';
+    if (this.spectating) return this.currentPlayer === 1 ? '黑方落子' : '白方落子';
     if (this.multiplayer) {
       const isMyTurn = this.currentPlayer === (this.mySide === 'black' ? 1 : 2);
       const sideName = this.currentPlayer === 1 ? '黑方' : '白方';

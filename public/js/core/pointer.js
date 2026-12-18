@@ -38,7 +38,7 @@ const BoardInput = (() => {
   // 复盘中 / 终局 / AI 思考中 / 联机断线时一律不响应
   function blocked() {
     const g = activeGame;
-    if (!g || g.reviewing || g.gameOver || g.aiThinking) return true;
+    if (!g || g.reviewing || g.gameOver || g.aiThinking || g.spectating) return true;
     if (g.multiplayer && typeof mp !== 'undefined' && !mp.connected) {
       Dialog.toast('网络已断开，暂时无法落子', { type: 'error' });
       return true;
