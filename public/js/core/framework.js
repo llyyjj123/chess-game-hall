@@ -16,7 +16,7 @@ let getBoardXY = null; // function(row, col) => {x, y} — 由各棋种的 _calc
 // 所有资源 URL 统一带 ?v=，配合服务端的 immutable 强缓存（见 server.js）。
 // 改动 public/ 下任何资源后递增此版本号即可让旧缓存失效。
 // 注意：ai/worker.js 里有一份同名常量（Worker 访问不到主线程全局），改这里要同步改那边。
-const ASSET_VERSION = '2.3.0';
+const ASSET_VERSION = '2.4.0';
 
 function assetUrl(path) {
   return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'v=' + ASSET_VERSION;

@@ -21,6 +21,8 @@ const SHARED_GLOBALS = [
   'A11y',
   // core/recover.js
   'GameRecovery', 'GAME_LABELS',
+  // core/record.js
+  'ReplayIO',
   // core/net-status.js
   'NetStatus',
   // core/theme.js

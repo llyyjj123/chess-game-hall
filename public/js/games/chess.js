@@ -46,6 +46,8 @@ class ChessGame {
   }
 
   init() {
+    this._reviewLive = null;
+    this._reviewPly = null;
     this.board = this._createBoard();
     this.currentTurn = IC_WHITE;
     this.selectedPiece = null;
@@ -270,9 +272,12 @@ class ChessGame {
   // 此前 AI 分支既不更新易位权（走王或车后仍可非法二次易位），
   // 也不移动易位时的车（盘面直接错乱），历史记录里还缺 oldCastling 导致悔棋无法还原。
   _applyMove(move, piece) {
-    const boardBefore = this._cloneBoard(this.board);
+    // 原地走子：不再每手克隆整盘（复盘 / 悔棋靠 _undoEntryOnBoard 倒推），
+    // 只把倒推所需的最少信息回传存进 moveHistory
     const oldCastling = { ...this.castlingRights };
     const oldEnPassant = this.enPassantTarget;
+    const movedType = piece.type;
+    const b = this.board;
 
     this.enPassantTarget = null;
     if (piece.type === IC_PAWN && Math.abs(move.toRow - move.fromRow) === 2) {
@@ -293,11 +298,10 @@ class ChessGame {
       }
     }
 
-    let captured = this.board[move.toRow][move.toCol];
-    const nb = this._cloneBoard(this.board);
+    let captured = b[move.toRow][move.toCol];
     if (move.enPassant) {
-      captured = nb[move.fromRow][move.toCol];
-      nb[move.fromRow][move.toCol] = null;
+      captured = b[move.fromRow][move.toCol];
+      b[move.fromRow][move.toCol] = null;
     }
     // 车在原位被吃掉 → 对应方向的易位权失效（原实现只在自己走车时清权利）
     if (captured && captured.type === IC_ROOK) {
@@ -309,23 +313,41 @@ class ChessGame {
         if (move.toCol === 7) this.castlingRights.bK = false;
       }
     }
-    nb[move.toRow][move.toCol] = nb[move.fromRow][move.fromCol];
-    nb[move.fromRow][move.fromCol] = null;
+    b[move.toRow][move.toCol] = piece;
+    b[move.fromRow][move.fromCol] = null;
     if (move.promotion) {
       const promoMap = { Q: IC_QUEEN, R: IC_ROOK, B: IC_BISHOP, N: IC_KNIGHT };
-      nb[move.toRow][move.toCol].type = promoMap[move.promotion] || IC_QUEEN;   // 未知值兜底为后
+      piece.type = promoMap[move.promotion] || IC_QUEEN;   // 未知值兜底为后
     } else if (piece.type === IC_PAWN) {
       const promoRow = piece.side === IC_BLACK ? 7 : 0;
-      if (move.toRow === promoRow) nb[move.toRow][move.toCol].type = IC_QUEEN;
+      if (move.toRow === promoRow) piece.type = IC_QUEEN;
     }
     if (move.castle) {
       const rkRow = move.toRow;
-      if (move.castle === 'K') { nb[rkRow][5] = nb[rkRow][7]; nb[rkRow][7] = null; }
-      else { nb[rkRow][3] = nb[rkRow][0]; nb[rkRow][0] = null; }
+      if (move.castle === 'K') { b[rkRow][5] = b[rkRow][7]; b[rkRow][7] = null; }
+      else { b[rkRow][3] = b[rkRow][0]; b[rkRow][0] = null; }
     }
 
-    this.board = nb;
-    return { boardBefore, captured, oldCastling, oldEnPassant };
+    return { captured, oldCastling, oldEnPassant, movedType };
+  }
+
+  // 把一手棋在盘面上倒推回去（复盘 / 悔棋共用）：还原升变、易位、吃过路兵与被吃子
+  _undoEntryOnBoard(b, e) {
+    const m = e.move;
+    if (m.castle) {
+      const rkRow = m.toRow;
+      if (m.castle === 'K') { b[rkRow][7] = b[rkRow][5]; b[rkRow][5] = null; }
+      else { b[rkRow][0] = b[rkRow][3]; b[rkRow][3] = null; }
+    }
+    const moved = b[m.toRow][m.toCol];
+    if (moved && e.movedType !== undefined) moved.type = e.movedType;
+    b[m.fromRow][m.fromCol] = moved;
+    b[m.toRow][m.toCol] = null;
+    if (e.captured) {
+      const cap = { ...e.captured };
+      if (m.enPassant) b[m.fromRow][m.toCol] = cap;
+      else b[m.toRow][m.toCol] = cap;
+    }
   }
 
   _getLegalMoves(b, row, col, castlingRights, enPassant) {
@@ -1044,12 +1066,12 @@ class ChessGame {
 
   _doExecuteMove(move, piece, pieceCh, pieceClr, notation) {
     // ★ 模仿五子棋简单模式
-    const { boardBefore, captured, oldCastling, oldEnPassant } = this._applyMove(move, piece);
+    const { captured, oldCastling, oldEnPassant, movedType } = this._applyMove(move, piece);
     if (captured) {
       if (this.currentTurn === IC_WHITE) this.capturedByWhite.push(captured);
       else this.capturedByBlack.push(captured);
     }
-    this.moveHistory.push({ move, captured, boardBefore, oldCastling, oldEnPassant });
+    this.moveHistory.push({ move, captured, oldCastling, oldEnPassant, movedType, notation });
     this.lastMove = move;
     this.selectedPiece = null;
     this.validMoves = [];
@@ -1171,9 +1193,9 @@ class ChessGame {
       const to = getBoardXY(move.toRow, move.toCol);
       animatePulse(from.x, from.y, 'rgba(120,200,255,0.8)', this.pieceR, 400);
       setTimeout(() => animatePulse(to.x, to.y, 'rgba(120,200,255,0.9)', this.pieceR, 500), 400);
-      const { boardBefore, captured, oldCastling, oldEnPassant } = this._applyMove(move, piece);
+      const { captured, oldCastling, oldEnPassant, movedType } = this._applyMove(move, piece);
       if (captured) this.capturedByBlack.push(captured);
-      this.moveHistory.push({ move, captured, boardBefore, oldCastling, oldEnPassant });
+      this.moveHistory.push({ move, captured, oldCastling, oldEnPassant, movedType, notation });
       this.lastMove = move;
       this.currentTurn = IC_WHITE;
       this.aiThinking = false;
@@ -1215,24 +1237,35 @@ class ChessGame {
     return false;
   }
 
-  // 局面指纹：行棋方 + 全部棋子 + 易位权 + 吃过路兵目标格
-  _positionKey() {
-    let s = this.currentTurn + '|';
+  // 局面指纹：64 位 Zobrist 哈希（棋子 + 易位权 + 吃过路兵目标格 + 行棋方），
+  // 与搜索共用键表；替代原先每步拼 64 格字符串，长局内存不再线性膨胀
+  _positionHash() {
+    let lo = 0, hi = 0;
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const p = this.board[r][c];
-        s += p ? (p.side * 7 + p.type) + ',' : '.';
+        if (!p) continue;
+        const k = IC_Z_PIECE + (p.type * 2 + p.side) * 64 + r * 8 + c;
+        lo ^= IC_ZOBRIST.lo[k]; hi ^= IC_ZOBRIST.hi[k];
       }
     }
-    const cr = this.castlingRights;
-    s += '|' + (cr.wK ? 1 : 0) + (cr.wQ ? 1 : 0) + (cr.bK ? 1 : 0) + (cr.bQ ? 1 : 0);
-    if (this.enPassantTarget) s += '|' + this.enPassantTarget.row + ',' + this.enPassantTarget.col;
-    return s;
+    const cr = this.castlingRights || {};
+    if (cr.wK) { lo ^= IC_ZOBRIST.lo[IC_Z_CR]; hi ^= IC_ZOBRIST.hi[IC_Z_CR]; }
+    if (cr.wQ) { lo ^= IC_ZOBRIST.lo[IC_Z_CR + 1]; hi ^= IC_ZOBRIST.hi[IC_Z_CR + 1]; }
+    if (cr.bK) { lo ^= IC_ZOBRIST.lo[IC_Z_CR + 2]; hi ^= IC_ZOBRIST.hi[IC_Z_CR + 2]; }
+    if (cr.bQ) { lo ^= IC_ZOBRIST.lo[IC_Z_CR + 3]; hi ^= IC_ZOBRIST.hi[IC_Z_CR + 3]; }
+    const ep = this.enPassantTarget;
+    if (ep) {
+      const k = IC_Z_EP + ep.row * 8 + ep.col;
+      lo ^= IC_ZOBRIST.lo[k]; hi ^= IC_ZOBRIST.hi[k];
+    }
+    if (this.currentTurn === IC_BLACK) { lo ^= IC_ZOBRIST.lo[IC_Z_SIDE]; hi ^= IC_ZOBRIST.hi[IC_Z_SIDE]; }
+    return { lo, hi };
   }
 
   _trackPosition() {
     if (!this._posKeys) this._posKeys = [];
-    this._posKeys.push(this._positionKey());
+    this._posKeys.push(this._positionHash());
   }
 
   // 同一局面出现三次 → 判和
@@ -1241,7 +1274,7 @@ class ChessGame {
     if (h.length < 3) return false;
     const last = h[h.length - 1];
     let same = 0;
-    for (const x of h) if (x === last) same++;
+    for (const x of h) if (x.lo === last.lo && x.hi === last.hi) same++;
     return same >= 3;
   }
 
@@ -1252,8 +1285,7 @@ class ChessGame {
       const e = this.moveHistory[i];
       if (!e || !e.move) break;
       if (e.captured) break;
-      const piece = e.boardBefore ? e.boardBefore[e.move.fromRow][e.move.fromCol] : null;
-      if (piece && piece.type === IC_PAWN) break;
+      if (e.movedType === IC_PAWN) break;
       n++;
     }
     return n;
@@ -1316,12 +1348,12 @@ class ChessGame {
       }
     }
     const notation = this._notation(match, this.board);
-    const { boardBefore, captured, oldCastling, oldEnPassant } = this._applyMove(match, piece);
+    const { captured, oldCastling, oldEnPassant, movedType } = this._applyMove(match, piece);
     if (captured) {
       if (this.currentTurn === IC_WHITE) this.capturedByWhite.push(captured);
       else this.capturedByBlack.push(captured);
     }
-    this.moveHistory.push({ move: match, captured, boardBefore, oldCastling, oldEnPassant });
+    this.moveHistory.push({ move: match, captured, oldCastling, oldEnPassant, movedType, notation });
     this.lastMove = match;
     this.selectedPiece = null;
     this.validMoves = [];
@@ -1364,8 +1396,8 @@ class ChessGame {
     const steps = this.currentTurn === IC_WHITE ? Math.min(2, this.moveHistory.length) : 1;
     for (let i = 0; i < steps; i++) {
       const e = this.moveHistory.pop();
-      this.board = e.boardBefore;
-      if (e.oldCastling) this.castlingRights = e.oldCastling;
+      this._undoEntryOnBoard(this.board, e);
+      if (e.oldCastling) this.castlingRights = { ...e.oldCastling };
       if (e.oldEnPassant !== undefined) this.enPassantTarget = e.oldEnPassant;
       if (e.captured) { (e.captured.side === IC_WHITE ? this.capturedByBlack : this.capturedByWhite).pop(); }
     }
@@ -1485,10 +1517,17 @@ class ChessGame {
     if (!this._reviewLive) return;
     const n = Math.max(0, Math.min(k, this.moveHistory.length));
     this._reviewPly = n;
-    this.board = (n < this.moveHistory.length && this.moveHistory[n].boardBefore)
-      ? this.moveHistory[n].boardBefore
-      : this._reviewLive.board;
+    this.board = this._boardAt(n);
     this.render();
+  }
+
+  // 从实时盘面出发，把第 n-1 手到第 k 手逐手倒推回去，得到第 k 手后的局面
+  _boardAt(k) {
+    const n = this.moveHistory.length;
+    if (k >= n) return this._reviewLive.board;
+    const b = this._cloneBoard(this._reviewLive.board);
+    for (let i = n - 1; i >= k; i--) this._undoEntryOnBoard(b, this.moveHistory[i]);
+    return b;
   }
 
   exitReview() {
@@ -1561,8 +1600,8 @@ class ChessGame {
   revertLastMove() {
     if (this.moveHistory.length === 0) return;
     const e = this.moveHistory.pop();
-    this.board = e.boardBefore;
-    if (e.oldCastling) this.castlingRights = e.oldCastling;
+    this._undoEntryOnBoard(this.board, e);
+    if (e.oldCastling) this.castlingRights = { ...e.oldCastling };
     if (e.oldEnPassant !== undefined) this.enPassantTarget = e.oldEnPassant;
     if (e.captured) { (e.captured.side === IC_WHITE ? this.capturedByBlack : this.capturedByWhite).pop(); }
     if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length + 1);

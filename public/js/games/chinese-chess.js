@@ -48,6 +48,8 @@ class ChineseChessGame {
   }
 
   init() {
+    this._reviewLive = null;
+    this._reviewPly = null;
     this.board = this._createBoard();
     this.currentTurn = RED;
     this.selectedPiece = null;
@@ -268,6 +270,14 @@ class ChineseChessGame {
     const cap=nb[m.toRow][m.toCol];
     nb[m.toRow][m.toCol]=nb[m.fromRow][m.fromCol];nb[m.fromRow][m.fromCol]=null;
     return {board:nb,captured:cap};
+  }
+
+  // 把一手棋在盘面上倒推回去（复盘 / 悔棋共用）：历史里只存着法与吃子，不再整盘克隆
+  _undoEntryOnBoard(b, e) {
+    const m = e.move;
+    const moved = b[m.toRow][m.toCol];
+    b[m.fromRow][m.fromCol] = moved;
+    b[m.toRow][m.toCol] = e.captured ? { ...e.captured } : null;
   }
 
   _getMoveNotation(move, board) {
@@ -666,11 +676,10 @@ class ChineseChessGame {
     const piece = this.board[move.fromRow][move.fromCol];
     if (!piece) return;
     const notation = this._getMoveNotation(move, this.board);
-    const boardBefore = this._cloneBoard(this.board);
     const { board: nb, captured } = this._makeMove(this.board, move);
     this.board = nb;
     if (captured) { (this.currentTurn === RED ? this.capturedByRed : this.capturedByBlack).push(captured); }
-    this.moveHistory.push({ move, captured, boardBefore });
+    this.moveHistory.push({ move, captured, notation });
     this.lastMove = move;
     this.selectedPiece = null;
     this.validMoves = [];
@@ -761,11 +770,10 @@ class ChineseChessGame {
     const to = getBoardXY(move.toRow, move.toCol);
     animatePulse(from.x, from.y, 'rgba(120,200,255,0.8)', this.pieceR, 400);
     setTimeout(() => animatePulse(to.x, to.y, 'rgba(120,200,255,0.9)', this.pieceR, 500), 400);
-    const boardBefore = this._cloneBoard(this.board);
     const { board: nb, captured } = this._makeMove(this.board, move);
     this.board = nb;
     if (captured) this.capturedByBlack.push(captured);
-    this.moveHistory.push({ move, captured, boardBefore });
+    this.moveHistory.push({ move, captured, notation });
     this.lastMove = move;
     this.currentTurn = RED;
     this.aiThinking = false;
@@ -811,22 +819,24 @@ class ChineseChessGame {
     return n;
   }
 
-  // 局面指纹：行棋方 + 全部棋子位置与归属
-  _positionKey() {
-    let s = this.currentTurn + '|';
+  // 局面指纹：64 位 Zobrist 哈希（lo / hi 两个 32 位整数，与搜索共用键表），
+  // 替代原先每步拼 90 格字符串 —— 每条历史只存两个小整数，长局内存不再线性膨胀
+  _positionHash() {
+    let lo = 0, hi = 0;
     for (let r = 0; r < 10; r++) for (let c = 0; c < 9; c++) {
       const p = this.board[r][c];
-      s += p ? (p.side * 7 + p.type) + ',' : '.';
+      if (!p) continue;
+      const k = (p.type * 2 + p.side) * 90 + r * 9 + c;
+      lo ^= CC_ZOBRIST.lo[k]; hi ^= CC_ZOBRIST.hi[k];
     }
-    return s;
+    if (this.currentTurn === BLACK) { lo ^= CC_ZOBRIST.lo[CC_Z_SIDE]; hi ^= CC_ZOBRIST.hi[CC_Z_SIDE]; }
+    return { lo, hi };
   }
 
   _trackPosition() {
     if (!this._posKeys) this._posKeys = [];
-    this._posKeys.push({
-      key: this._positionKey(),
-      checked: this._isInCheck(this.board, this.currentTurn),
-    });
+    const h = this._positionHash();
+    this._posKeys.push({ lo: h.lo, hi: h.hi, checked: this._isInCheck(this.board, this.currentTurn) });
   }
 
   // 三次重复局面：若三次都是「轮到走子的一方被将」→ 判长将，长将方负；否则判和
@@ -836,7 +846,7 @@ class ChineseChessGame {
     const last = h[h.length - 1];
     let same = 0, allChecked = true;
     for (const x of h) {
-      if (x.key === last.key) { same++; if (!x.checked) allChecked = false; }
+      if (x.lo === last.lo && x.hi === last.hi) { same++; if (!x.checked) allChecked = false; }
     }
     if (same < 3) return null;
     const checker = 1 - this.currentTurn;
@@ -872,14 +882,13 @@ class ChineseChessGame {
     );
     if (!match) { console.warn('[CC] Invalid opponent move', data); return; }
     const notation = this._getMoveNotation(match, this.board);
-    const boardBefore = this._cloneBoard(this.board);
     const { board: nb, captured } = this._makeMove(this.board, match);
     this.board = nb;
     if (captured) {
       if (this.currentTurn === RED) this.capturedByRed.push(captured);
       else this.capturedByBlack.push(captured);
     }
-    this.moveHistory.push({ move: match, captured, boardBefore });
+    this.moveHistory.push({ move: match, captured, notation });
     this.lastMove = match;
     const to = getBoardXY(match.toRow, match.toCol);
     animatePulse(to.x, to.y, 'rgba(120,200,255,0.9)', this.pieceR, 500);
@@ -919,7 +928,7 @@ class ChineseChessGame {
     const steps = this.currentTurn === RED ? Math.min(2, this.moveHistory.length) : 1;
     for (let i = 0; i < steps; i++) {
       const e = this.moveHistory.pop();
-      this.board = e.boardBefore;
+      this._undoEntryOnBoard(this.board, e);
       if (e.captured) { (e.captured.side === RED ? this.capturedByBlack : this.capturedByRed).pop(); }
     }
     // 局面指纹与着法历史一一对应（初始局面占 1 条），必须一起回滚 ——
@@ -1024,10 +1033,17 @@ class ChineseChessGame {
     if (!this._reviewLive) return;
     const n = Math.max(0, Math.min(k, this.moveHistory.length));
     this._reviewPly = n;
-    this.board = (n < this.moveHistory.length && this.moveHistory[n].boardBefore)
-      ? this.moveHistory[n].boardBefore
-      : this._reviewLive.board;
+    this.board = this._boardAt(n);
     this.render();
+  }
+
+  // 从实时盘面出发，把第 n-1 手到第 k 手逐手倒推回去，得到第 k 手后的局面
+  _boardAt(k) {
+    const n = this.moveHistory.length;
+    if (k >= n) return this._reviewLive.board;
+    const b = this._cloneBoard(this._reviewLive.board);
+    for (let i = n - 1; i >= k; i--) this._undoEntryOnBoard(b, this.moveHistory[i]);
+    return b;
   }
 
   exitReview() {
@@ -1100,7 +1116,7 @@ class ChineseChessGame {
   revertLastMove() {
     if (this.moveHistory.length === 0) return;
     const e = this.moveHistory.pop();
-    this.board = e.boardBefore;
+    this._undoEntryOnBoard(this.board, e);
     if (e.captured) { (e.captured.side === RED ? this.capturedByBlack : this.capturedByRed).pop(); }
     if (this._posKeys) this._posKeys.length = Math.min(this._posKeys.length, this.moveHistory.length + 1);
     this.lastMove = this.moveHistory.length > 0 ? this.moveHistory[this.moveHistory.length - 1].move : null;

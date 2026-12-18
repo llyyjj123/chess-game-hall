@@ -13,10 +13,20 @@ document.getElementById('extraActions').addEventListener('click', (e) => {
   }
 });
 
-// 默认进入象棋；有未完成的单机对局快照时询问是否恢复；首次访问给三步轻引导
+// 启动：分享链接优先载入棋谱；否则默认进入象棋，有未完成快照时询问是否恢复；首次访问给三步轻引导
 requestAnimationFrame(async () => {
-  await switchGame('chinese-chess');
-  await GameRecovery.offer();
+  const shared = typeof ReplayIO !== 'undefined' ? ReplayIO.readLocationShare() : null;
+  if (shared) {
+    try {
+      await ReplayIO.openShare(shared);
+    } catch (err) {
+      await switchGame('chinese-chess');
+      Dialog.alert('分享链接无法载入：' + (err && err.message ? err.message : err), { title: '载入棋谱失败' });
+    }
+  } else {
+    await switchGame('chinese-chess');
+    await GameRecovery.offer();
+  }
   Guide.start();
 });
 

@@ -126,20 +126,18 @@ test('象棋：初始局面入指纹表（回归）', () => {
 
 test('象棋：悔棋回滚局面指纹并返回实际撤销步数（回归）', () => {
   cc.init();
-  // 手工走两手（直接驱动规则层，避开异步 AI）
-  const before1 = cc._cloneBoard(cc.board);
+  // 手工走两手（直接驱动规则层，避开异步 AI）；历史只存着法与吃子，不再存整盘 boardBefore
   const m1 = cc._allLegalMoves(cc.board, RED)[0];
   const r1 = cc._makeMove(cc.board, m1);
   cc.board = r1.board;
-  cc.moveHistory.push({ move: m1, captured: r1.captured, boardBefore: before1 });
+  cc.moveHistory.push({ move: m1, captured: r1.captured });
   cc.currentTurn = BLACK;
   cc._checkGameEnd(RED); // 记录第 1 个局面指纹
 
-  const before2 = cc._cloneBoard(cc.board);
   const m2 = cc._allLegalMoves(cc.board, BLACK)[0];
   const r2 = cc._makeMove(cc.board, m2);
   cc.board = r2.board;
-  cc.moveHistory.push({ move: m2, captured: r2.captured, boardBefore: before2 });
+  cc.moveHistory.push({ move: m2, captured: r2.captured });
   cc.currentTurn = RED;
   cc._checkGameEnd(BLACK); // 记录第 2 个局面指纹
 
@@ -245,7 +243,7 @@ test('国象：子力不足判和（回归）', () => {
 
 test('国象：三次重复局面判和（回归）', () => {
   ic.init();
-  const key = ic._positionKey();
+  const key = ic._positionHash();
   ic._posKeys = [key, key, key];
   ic._checkGameEnd(IC_WHITE);
   assert.equal(ic.gameOver, true);
@@ -266,7 +264,8 @@ test('国象：50 回合无吃子无兵移动判和（回归）', () => {
     ic.moveHistory.push({
       move: { fromRow: 0, fromCol: 1, toRow: 2, toCol: 2 },
       captured: null,
-      boardBefore: ic._cloneBoard(ic.board),
+      oldCastling: { wK: false, wQ: false, bK: false, bQ: false },
+      movedType: IC_KNIGHT,
     });
   }
   ic._checkGameEnd(IC_WHITE);
