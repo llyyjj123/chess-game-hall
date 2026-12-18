@@ -1412,7 +1412,7 @@ class ChessGame {
     // Last move highlight
     if (this.lastMove) {
       for (const [r, c] of [[this.lastMove.fromRow, this.lastMove.fromCol], [this.lastMove.toRow, this.lastMove.toCol]]) {
-        ctx.fillStyle = 'rgba(255, 200, 50, 0.35)';
+        ctx.fillStyle = T.hlLast;
         ctx.fillRect(px + c * cs, py + r * cs, cs, cs);
       }
     }
@@ -1421,27 +1421,27 @@ class ChessGame {
     if (!this.gameOver && this._isInCheck(this.board, this.currentTurn)) {
       const kp = this._findKing(this.board, this.currentTurn);
       if (kp) {
-        ctx.fillStyle = 'rgba(255, 50, 50, 0.5)';
+        ctx.fillStyle = T.hlMark;
         ctx.fillRect(px + kp.col * cs, py + kp.row * cs, cs, cs);
       }
     }
 
-    // Valid moves
-    for (const m of this.validMoves) {
+    // Valid moves（「合法落子提示」关掉后不画）
+    if (showMoveHints()) for (const m of this.validMoves) {
       const x = px + m.toCol * cs + cs/2, y = py + m.toRow * cs + cs/2;
       if (this.board[m.toRow][m.toCol]) {
         ctx.beginPath(); ctx.arc(x, y, this.pieceR + 4, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(220,50,50,0.7)'; ctx.lineWidth = 3; ctx.setLineDash([4,3]); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = T.hlMarkStrong; ctx.lineWidth = 3; ctx.setLineDash([4,3]); ctx.stroke(); ctx.setLineDash([]);
       } else {
         ctx.beginPath(); ctx.arc(x, y, this.pieceR * 0.22, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(0,180,80,0.6)'; ctx.fill();
+        ctx.fillStyle = T.hlGood; ctx.fill();
       }
     }
 
     // Selected piece
     if (this.selectedPiece) {
       const x = px + this.selectedPiece.col * cs, y = py + this.selectedPiece.row * cs;
-      ctx.fillStyle = 'rgba(255,215,0,0.4)'; ctx.fillRect(x, y, cs, cs);
+      ctx.fillStyle = T.hlSelect; ctx.fillRect(x, y, cs, cs);
     }
 
     // Draw pieces
@@ -1458,12 +1458,13 @@ class ChessGame {
     const x = px + col * cs + cs/2, y = py + row * cs + cs/2;
     const r = this.pieceR;
     const isWhite = piece.side === IC_WHITE;
+    const T = themeColors();
     // 扁平棋子：实心 + 细描边，去掉投影与径向渐变
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = isWhite ? '#fbfbf8' : '#242424'; ctx.fill();
-    ctx.strokeStyle = isWhite ? 'rgba(0,0,0,.28)' : '#000';
+    ctx.fillStyle = isWhite ? T.stoneWhite : T.stoneBlack; ctx.fill();
+    ctx.strokeStyle = T.stoneEdge;
     ctx.lineWidth = 1.5; ctx.stroke();
-    ctx.fillStyle = isWhite ? '#8b3a2a' : '#d8e2ec';
+    ctx.fillStyle = isWhite ? T.glyphLight : T.glyphDark;
     ctx.font = `${r * 1.25}px "Segoe UI Symbol", "Noto Sans Symbols", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(this._getPieceChar(piece.type, piece.side), x, y + 1);

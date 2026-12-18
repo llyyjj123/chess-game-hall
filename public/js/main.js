@@ -13,10 +13,11 @@ document.getElementById('extraActions').addEventListener('click', (e) => {
   }
 });
 
-// 默认进入象棋；有未完成的单机对局快照时询问是否恢复
+// 默认进入象棋；有未完成的单机对局快照时询问是否恢复；首次访问给三步轻引导
 requestAnimationFrame(async () => {
   await switchGame('chinese-chess');
-  GameRecovery.offer();
+  await GameRecovery.offer();
+  Guide.start();
 });
 
 console.log('🎮 棋类游戏大厅已就绪');

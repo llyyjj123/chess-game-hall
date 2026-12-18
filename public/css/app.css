@@ -45,13 +45,64 @@
   --ease: cubic-bezier(.2, .8, .3, 1);
   --dur: 160ms;
 
-  /* ── 棋盘配色（两套主题共用木色棋盘） ── */
+  /* ── 棋盘配色（默认：经典木质；另两套见下方 [data-board]） ── */
   --board-bg: #e5cd9c;
   --board-line: #9a7848;
   --board-frame: #2a2118;
   --piece-face: #fdfaf2;
   --piece-red: #b8422f;
   --piece-black: #2f3a45;
+  /* 五子棋 / 围棋 / 国象的棋子与高亮，原先散落在各棋种里写死，这里统一收口 */
+  --stone-black: #1f1f1f;
+  --stone-white: #fbfbf8;
+  --stone-edge: rgba(0, 0, 0, .28);
+  --glyph-light: #8b3a2a;   /* 画在浅色棋子上的字形 */
+  --glyph-dark: #d8e2ec;    /* 画在深色棋子上的字形 */
+  --hl-last: rgba(255, 200, 80, .4);        /* 最后一手 */
+  --hl-mark: rgba(255, 50, 50, .35);        /* 胜负 / 被将军等警示填充 */
+  --hl-mark-strong: rgba(255, 50, 50, .7);  /* 警示描边 / 劫点 */
+  --hl-good: rgba(0, 180, 80, .6);          /* 合法落点 */
+  --hl-select: rgba(255, 215, 0, .4);       /* 选中格 */
+}
+
+/* ── 棋盘主题：简约现代 ── */
+[data-board="modern"] {
+  --board-bg: #f4f5f7;
+  --board-line: #c3c7d1;
+  --board-frame: #d5d9e0;
+  --piece-face: #ffffff;
+  --piece-red: #d64545;
+  --piece-black: #2b2f36;
+  --stone-black: #2b2f36;
+  --stone-white: #ffffff;
+  --stone-edge: rgba(0, 0, 0, .18);
+  --glyph-light: #b91c1c;
+  --glyph-dark: #e5e7eb;
+  --hl-last: rgba(59, 130, 246, .28);
+  --hl-mark: rgba(220, 38, 38, .25);
+  --hl-mark-strong: rgba(220, 38, 38, .7);
+  --hl-good: rgba(16, 185, 129, .7);
+  --hl-select: rgba(59, 130, 246, .25);
+}
+
+/* ── 棋盘主题：护眼夜间 ── */
+[data-board="night"] {
+  --board-bg: #1e2a24;
+  --board-line: #3d5248;
+  --board-frame: #131b17;
+  --piece-face: #24312b;
+  --piece-red: #f08a76;
+  --piece-black: #cfe0d8;
+  --stone-black: #0b0f0d;
+  --stone-white: #dfe9e2;
+  --stone-edge: rgba(255, 255, 255, .28);
+  --glyph-light: #7f1d1d;
+  --glyph-dark: #e2e8f0;
+  --hl-last: rgba(250, 204, 21, .35);
+  --hl-mark: rgba(248, 113, 113, .3);
+  --hl-mark-strong: rgba(248, 113, 113, .75);
+  --hl-good: rgba(74, 222, 128, .7);
+  --hl-select: rgba(250, 204, 21, .3);
 }
 
 /* ── 深色主题（默认） ── */
@@ -795,3 +846,61 @@ canvas {
 .net-banner[hidden] { display: none; }
 .net-banner.is-warn { border-color: var(--warn); color: var(--warn); }
 .net-banner.is-ok { border-color: var(--success); color: var(--success); }
+
+/* ── 对局辅助（core/assist.js）：辅助开关、落子确认条、新手引导卡 ── */
+.assist-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+.chip-btn {
+  flex: 1 1 auto;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+              background var(--dur) var(--ease);
+}
+.chip-btn:hover { color: var(--text); border-color: var(--border-strong); }
+.chip-btn[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.confirm-bar,
+.guide-card {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  gap: var(--sp-2);
+  max-width: calc(100% - var(--sp-4));
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .28);
+}
+.confirm-bar { bottom: var(--sp-3); align-items: center; }
+.confirm-bar[hidden],
+.guide-card[hidden] { display: none; }
+.confirm-bar .btn { flex: 0 0 auto; padding: var(--sp-2) var(--sp-4); }
+
+.guide-card { top: var(--sp-3); flex-direction: column; align-items: stretch; }
+.guide-step { font-size: var(--fs-sm); color: var(--text); text-align: center; }
+.guide-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+
+/* 棋谱行可点击跳转复盘 */
+.move-log-row { cursor: pointer; border-radius: 4px; }
+.move-log-row:hover { background: var(--surface-3); }
+
+/* 「回到实时」按钮：文字按钮，比 ◀ ▶ 宽一些 */
+.review-btn.review-live { width: auto; padding: 0 var(--sp-3); font-size: var(--fs-xs); }
+
+/* 规则速查等长文案：限高可滚动，避免小屏弹层顶出屏幕 */
+.dlg-msg { max-height: 56vh; overflow-y: auto; }

@@ -975,7 +975,7 @@ class ChineseChessGame {
       ctx.beginPath(); ctx.arc(tx(this.selectedPiece.col), ty(this.selectedPiece.row), this.pieceR + 3, 0, Math.PI * 2);
       ctx.strokeStyle = T.accent; ctx.lineWidth = 2; ctx.stroke();
     }
-    for (const m of this.validMoves) {
+    if (showMoveHints()) for (const m of this.validMoves) {
       const x = tx(m.toCol), y = ty(m.toRow);
       if (this.board[m.toRow][m.toCol]) {
         ctx.beginPath(); ctx.arc(x, y, this.pieceR + 3, 0, Math.PI * 2);

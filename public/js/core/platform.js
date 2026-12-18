@@ -113,6 +113,8 @@ async function switchGame(gameId) {
   // Update panel
   updateSidePanel();
   updateUI();
+  if (typeof Guide !== 'undefined') Guide.refresh();
+  if (typeof BoardInput !== 'undefined') BoardInput.reset();
 }
 
 function updateSidePanel() {
@@ -242,24 +244,23 @@ function updateUI() {
 function updateMoveLog(moveText) {
   const log = document.getElementById('moveLog');
   const div = document.createElement('div');
-  div.style.textAlign = 'left';
+  div.className = 'move-log-row';
+  div.dataset.ply = String(log.children.length);   // 第几手（0 起），点击时用来跳转复盘
 
   const total = log.children.length / 2 + 1;
   if (log.children.length % 2 === 0) {
     // Red's move (or first player)
     const num = document.createElement('span');
-    num.style.opacity = '0.5';
-    num.style.marginRight = '6px';
+    num.className = 'move-log-num';
     num.textContent = `${total}. `;
     div.appendChild(num);
     const span = document.createElement('span');
-    span.style.color = '#e8a0a0';
+    span.className = 'move-log-red';
     span.textContent = moveText;
     div.appendChild(span);
   } else {
     const span = document.createElement('span');
-    span.style.color = '#8fa8c0';
-    span.style.marginLeft = '4px';
+    span.className = 'move-log-black';
     span.textContent = moveText;
     div.appendChild(span);
   }
@@ -268,6 +269,13 @@ function updateMoveLog(moveText) {
   // 四个棋种每手棋都会走到这里，正好作为「写恢复快照」的统一挂载点
   if (typeof GameRecovery !== 'undefined') GameRecovery.save();
 }
+
+// 棋谱列表点击 → 直接跳到那一手之后的局面（复盘）
+document.getElementById('moveLog').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-ply]');
+  if (!row || !activeGame) return;
+  if (typeof reviewJump === 'function') reviewJump(parseInt(row.dataset.ply, 10) + 1);
+});
 
 function clearMoveLog() {
   document.getElementById('moveLog').innerHTML = '';
