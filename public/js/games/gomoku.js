@@ -634,16 +634,16 @@ class GomokuGame {
     // Winning cells
     for (const cell of this.winningCells) {
       ctx.beginPath(); ctx.arc(tx(cell.col), ty(cell.row), this.stoneR + 4, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,50,50,0.35)'; ctx.fill();
+      ctx.fillStyle = T.hlMark; ctx.fill();
       ctx.beginPath(); ctx.arc(tx(cell.col), ty(cell.row), this.stoneR + 4, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255,50,50,0.7)'; ctx.lineWidth = 2;
+      ctx.strokeStyle = T.hlMarkStrong; ctx.lineWidth = 2;
       ctx.setLineDash([3,3]); ctx.stroke(); ctx.setLineDash([]);
     }
 
     // Last move marker
     if (this.lastMove && this.winningCells.length === 0) {
       ctx.beginPath(); ctx.arc(tx(this.lastMove.col), ty(this.lastMove.row), this.stoneR + 3, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,200,80,0.4)'; ctx.fill();
+      ctx.fillStyle = T.hlLast; ctx.fill();
     }
 
     // Draw stones
@@ -665,10 +665,11 @@ class GomokuGame {
   _drawStone(row, col, player) {
     const ctx = this.ctx, x = this.padX + col * this.cellSize, y = this.padY + row * this.cellSize;
     const r = this.stoneR;
+    const T = themeColors();
     // 扁平棋子：实心 + 细描边，去掉投影与径向渐变
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = player === 1 ? '#1f1f1f' : '#fbfbf8'; ctx.fill();
-    ctx.strokeStyle = player === 1 ? '#000' : 'rgba(0,0,0,.22)';
+    ctx.fillStyle = player === 1 ? T.stoneBlack : T.stoneWhite; ctx.fill();
+    ctx.strokeStyle = T.stoneEdge;
     ctx.lineWidth = 1; ctx.stroke();
   }
 

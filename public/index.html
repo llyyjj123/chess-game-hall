@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>棋类游戏大厅</title>
-<link rel="icon" href="favicon.svg?v=2.1.0" type="image/svg+xml">
-<script src="js/core/theme-init.js?v=2.1.0"></script>
-<link rel="stylesheet" href="css/app.css?v=2.1.0">
+<link rel="icon" href="favicon.svg?v=2.2.0" type="image/svg+xml">
+<script src="js/core/theme-init.js?v=2.2.0"></script>
+<link rel="stylesheet" href="css/app.css?v=2.2.0">
 </head>
 <body>
 
@@ -20,6 +20,9 @@
   <div class="app-actions">
     <button class="icon-toggle" id="soundToggle" type="button" title="开关音效">
       <span id="soundLabel">音效开</span>
+    </button>
+    <button class="icon-toggle" id="boardToggle" type="button" title="切换棋盘主题（木质 / 现代 / 夜间）">
+      <span id="boardLabel">木质</span>
     </button>
     <button class="theme-toggle" id="themeToggle" type="button" title="切换主题">
       <span class="swatch"></span>
@@ -41,6 +44,19 @@
       <canvas id="boardCanvas"></canvas>
       <canvas id="dragLayer" class="drag-layer" aria-hidden="true"></canvas>
     </div>
+    <!-- 小屏防误触：第一次点只预览目标格，点「确认落子」或再点一次同一格才真正落子 -->
+    <div class="confirm-bar" id="confirmBar" hidden>
+      <button class="btn primary" id="btnConfirmOk" type="button">确认落子</button>
+      <button class="btn" id="btnConfirmCancel" type="button">取消</button>
+    </div>
+    <!-- 首次进入的三步轻引导 -->
+    <div class="guide-card" id="guideCard" role="status" aria-live="polite" hidden>
+      <div class="guide-step" id="guideStep"></div>
+      <div class="guide-actions">
+        <button class="small-btn" id="guideSkip" type="button">跳过</button>
+        <button class="small-btn" id="guideNext" type="button">下一步</button>
+      </div>
+    </div>
   </div>
 
   <aside class="panel" id="sidePanel">
@@ -53,15 +69,22 @@
       <!-- Game-specific controls injected here -->
     </div>
 
+    <div class="assist-row" id="assistRow">
+      <button class="chip-btn" id="btnHint" type="button" aria-pressed="true" title="选中棋子后显示可走位置">落点提示</button>
+      <button class="chip-btn" id="btnConfirm" type="button" aria-pressed="true" title="小屏防误触：点一次预览，再点一次才落子">落子确认</button>
+      <button class="chip-btn" id="btnRules" type="button" title="查看当前棋种规则">规则</button>
+    </div>
+
     <div class="move-log-container">
-      <div class="move-log-title">棋谱记录</div>
+      <div class="move-log-title">棋谱记录 · 点击任意一手可跳转复盘</div>
       <div class="move-log-list" id="moveLog"></div>
     </div>
 
     <div class="review-bar">
-      <button class="review-btn" id="btnRevPrev" type="button" title="上一步">◀</button>
+      <button class="review-btn" id="btnRevPrev" type="button" title="上一步（←）">◀</button>
       <span class="review-pos" id="reviewPos">实时</span>
-      <button class="review-btn" id="btnRevNext" type="button" title="下一步">▶</button>
+      <button class="review-btn" id="btnRevNext" type="button" title="下一步（→）">▶</button>
+      <button class="review-btn review-live" id="btnRevLive" type="button" title="回到实时对局" disabled>实时</button>
     </div>
 
     <div class="btn-row" id="mainActions">
@@ -87,21 +110,22 @@
 <!-- 首屏只加载平台层。棋种脚本由 core/platform.js 的 loadGameScript() 按需注入，
      socket.io 客户端由 net/multiplayer.js 在进入联机模式时注入，都不在首屏请求里。
      资源 URL 统一带 ?v=，配合服务端 immutable 强缓存；改资源后递增 framework.js 里的 ASSET_VERSION。 -->
-<script defer src="js/core/framework.js?v=2.1.0"></script>
-<script defer src="js/core/prefs.js?v=2.1.0"></script>
-<script defer src="js/core/sound.js?v=2.1.0"></script>
-<script defer src="js/core/anim.js?v=2.1.0"></script>
-<script defer src="js/core/dialog.js?v=2.1.0"></script>
-<script defer src="js/core/platform.js?v=2.1.0"></script>
-<script defer src="js/core/events.js?v=2.1.0"></script>
-<script defer src="js/core/pointer.js?v=2.1.0"></script>
-<script defer src="js/core/recover.js?v=2.1.0"></script>
-<script defer src="js/core/net-status.js?v=2.1.0"></script>
-<script defer src="js/core/theme.js?v=2.1.0"></script>
-<script defer src="js/ai/search.js?v=2.1.0"></script>
-<script defer src="js/ai/engine.js?v=2.1.0"></script>
-<script defer src="js/net/multiplayer.js?v=2.1.0"></script>
-<script defer src="js/main.js?v=2.1.0"></script>
+<script defer src="js/core/framework.js?v=2.2.0"></script>
+<script defer src="js/core/prefs.js?v=2.2.0"></script>
+<script defer src="js/core/sound.js?v=2.2.0"></script>
+<script defer src="js/core/anim.js?v=2.2.0"></script>
+<script defer src="js/core/dialog.js?v=2.2.0"></script>
+<script defer src="js/core/platform.js?v=2.2.0"></script>
+<script defer src="js/core/events.js?v=2.2.0"></script>
+<script defer src="js/core/pointer.js?v=2.2.0"></script>
+<script defer src="js/core/assist.js?v=2.2.0"></script>
+<script defer src="js/core/recover.js?v=2.2.0"></script>
+<script defer src="js/core/net-status.js?v=2.2.0"></script>
+<script defer src="js/core/theme.js?v=2.2.0"></script>
+<script defer src="js/ai/search.js?v=2.2.0"></script>
+<script defer src="js/ai/engine.js?v=2.2.0"></script>
+<script defer src="js/net/multiplayer.js?v=2.2.0"></script>
+<script defer src="js/main.js?v=2.2.0"></script>
 
 </body>
 </html>

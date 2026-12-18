@@ -917,13 +917,13 @@ class GoGame {
     // Ko point
     if (this.koPoint) {
       ctx.beginPath(); ctx.arc(tx(this.koPoint.col), ty(this.koPoint.row), this.stoneR * 0.35, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,100,50,0.7)'; ctx.fill();
+      ctx.fillStyle = T.hlMarkStrong; ctx.fill();
     }
 
     // Last move
     if (this.lastMove) {
       ctx.beginPath(); ctx.arc(tx(this.lastMove.col), ty(this.lastMove.row), this.stoneR + 3, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,200,80,0.4)'; ctx.fill();
+      ctx.fillStyle = T.hlLast; ctx.fill();
     }
 
     // Draw stones
@@ -952,10 +952,11 @@ class GoGame {
   _drawStone(row, col, player) {
     const ctx = this.ctx, x = this.padX + col * this.cellSize, y = this.padY + row * this.cellSize;
     const r = this.stoneR;
+    const T = themeColors();
     // 扁平棋子：实心 + 细描边，去掉投影与径向渐变
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = player === 1 ? '#1f1f1f' : '#fbfbf8'; ctx.fill();
-    ctx.strokeStyle = player === 1 ? '#000' : 'rgba(0,0,0,.22)';
+    ctx.fillStyle = player === 1 ? T.stoneBlack : T.stoneWhite; ctx.fill();
+    ctx.strokeStyle = T.stoneEdge;
     ctx.lineWidth = 1; ctx.stroke();
   }
 

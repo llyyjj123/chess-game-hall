@@ -55,6 +55,10 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'u' || e.key === 'U') document.getElementById('btnUndo').click();
   }
   if (e.key === 'Escape' && activeGame && activeGame.clearSelection) activeGame.clearSelection();
+  // ← / → 复盘翻页；对话框打开时不响应，避免在弹层后面偷偷翻局面
+  if (document.querySelector('.dlg-layer:not([hidden])')) return;
+  if (e.key === 'ArrowLeft') reviewStep(-1);
+  if (e.key === 'ArrowRight') reviewStep(1);
 });
 
 console.log('🎮 棋类游戏大厅已就绪');
@@ -84,10 +88,24 @@ function reviewStep(delta) {
   updateReviewUI();
 }
 
+// 直接跳到第 ply 手（棋谱列表点击 / 跳转用）。ply = 已走手数，0 表示初始局面。
+function reviewJump(ply) {
+  if (!activeGame || !activeGame.moveHistory) return;
+  if (activeGame.aiThinking) return;
+  if (activeGame.multiplayer) return;   // 联机禁止复盘，见 reviewStep 的说明
+  const n = activeGame.moveHistory.length;
+  if (n === 0) return;
+  const k = Math.max(0, Math.min(ply, n));
+  if (!activeGame.reviewing) activeGame.enterReview();
+  activeGame.setReviewPly(k);
+  updateReviewUI();
+}
+
 function updateReviewUI() {
   const pos = document.getElementById('reviewPos');
   const prev = document.getElementById('btnRevPrev');
   const next = document.getElementById('btnRevNext');
+  const live = document.getElementById('btnRevLive');
   if (!pos || !prev || !next || !activeGame) return;
   const n = activeGame.moveHistory ? activeGame.moveHistory.length : 0;
   if (activeGame.reviewing) {
@@ -103,10 +121,16 @@ function updateReviewUI() {
     prev.disabled = n === 0 || online;
     next.disabled = true;
   }
+  if (live) live.disabled = !activeGame.reviewing;
 }
 
 document.getElementById('btnRevPrev').addEventListener('click', () => reviewStep(-1));
 document.getElementById('btnRevNext').addEventListener('click', () => reviewStep(1));
+document.getElementById('btnRevLive').addEventListener('click', () => {
+  if (!activeGame || !activeGame.reviewing) return;
+  activeGame.exitReview();
+  updateReviewUI();
+});
 
 // 窗口尺寸变化时重算棋盘 —— 原实现只在初始化时算一次，
 // 改窗口大小 / 手机横竖屏切换后棋盘不会跟着变。

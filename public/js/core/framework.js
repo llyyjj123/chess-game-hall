@@ -16,7 +16,7 @@ let getBoardXY = null; // function(row, col) => {x, y} — 由各棋种的 _calc
 // 所有资源 URL 统一带 ?v=，配合服务端的 immutable 强缓存（见 server.js）。
 // 改动 public/ 下任何资源后递增此版本号即可让旧缓存失效。
 // 注意：ai/worker.js 里有一份同名常量（Worker 访问不到主线程全局），改这里要同步改那边。
-const ASSET_VERSION = '2.1.0';
+const ASSET_VERSION = '2.2.0';
 
 function assetUrl(path) {
   return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'v=' + ASSET_VERSION;
@@ -89,6 +89,16 @@ function themeColors() {
     pieceFace:  v('--piece-face'),
     pieceRed:   v('--piece-red'),
     pieceBlack: v('--piece-black'),
+    stoneBlack: v('--stone-black'),
+    stoneWhite: v('--stone-white'),
+    stoneEdge:  v('--stone-edge'),
+    glyphLight: v('--glyph-light'),
+    glyphDark:  v('--glyph-dark'),
+    hlLast:     v('--hl-last'),
+    hlMark:     v('--hl-mark'),
+    hlMarkStrong: v('--hl-mark-strong'),
+    hlGood:     v('--hl-good'),
+    hlSelect:   v('--hl-select'),
     accent:     v('--accent'),
     text:       v('--text'),
     text2:      v('--text-2'),
@@ -97,3 +107,8 @@ function themeColors() {
 }
 
 function invalidateThemeCache() { _themeCache = null; }
+
+// 「合法落子提示」开关（默认开）。关掉后选中棋子不再画落点圆点 / 可吃标记。
+function showMoveHints() {
+  return prefGet('hint:moves', '1') !== '0';
+}

@@ -8,14 +8,19 @@ const SHARED_GLOBALS = [
   // core/framework.js
   'canvas', 'ctx', 'getBoardXY', 'getDPR', 'setupCanvas', 'availableBoardSize',
   'themeColors', 'invalidateThemeCache', 'ASSET_VERSION', 'assetUrl', 'pickNearest',
+  'showMoveHints',
   // core/dialog.js
   'Dialog',
   // core/pointer.js
   'BoardInput',
+  // core/assist.js
+  'Guide', 'RULES',
   // core/recover.js
   'GameRecovery', 'GAME_LABELS',
   // core/net-status.js
   'NetStatus',
+  // core/theme.js
+  'BOARD_THEMES',
   // core/prefs.js
   'PREF_PREFIX', 'prefGet', 'prefSet', 'DIFF_LABELS', 'loadDifficulty', 'saveDifficulty',
   'diffButtonsHTML', 'GO_SIZES', 'loadBoardSize', 'saveBoardSize', 'sizeButtonsHTML',
@@ -26,7 +31,7 @@ const SHARED_GLOBALS = [
   'activeGame', 'activeGameId', 'gameInstances', 'registerGame', 'switchGame',
   'updateSidePanel', 'updateUI', 'updateMoveLog', 'clearMoveLog',
   // core/events.js
-  'reviewStep', 'updateReviewUI',
+  'reviewStep', 'reviewJump', 'updateReviewUI',
   // core/sound.js
   'Sound', 'soundForMove', 'audioCtx', 'tone',
   // ai/search.js
