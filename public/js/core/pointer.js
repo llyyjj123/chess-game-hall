@@ -193,11 +193,13 @@ const BoardInput = (() => {
   }
 
   /* ── 落子确认 ── */
-  function confirmMode() {
+  // auto：仅在「触摸输入且格子偏小」时开启；桌面鼠标不弹确认，
+  // 避免五子棋 / 19 路围棋（格子约 31px）在电脑上每点一下都要再确认
+  function confirmMode(touch) {
     const v = prefGet('confirm:move', 'auto');
     if (v === '1') return true;
     if (v === '0') return false;
-    return (activeGame.cellSize || 99) < 40;   // auto：格子小于 40px 的小棋盘自动开
+    return !!touch && (activeGame.cellSize || 99) < 40;
   }
 
   // 这一下是否会真正改变局面（place 模式永远会；select 模式要落在合法目标上）
@@ -235,10 +237,10 @@ const BoardInput = (() => {
   }
 
   // 统一的「把一次输入变成局面变化」入口
-  function commit(pt, isDrag) {
+  function commit(pt, isDrag, touch) {
     const g = activeGame;
     if (!g || !g.handleClick) return;
-    if (!isDrag && confirmMode() && wouldMove(g, pt)) {
+    if (!isDrag && confirmMode(touch) && wouldMove(g, pt)) {
       if (samePending(pt)) {          // 第二次点同一格 → 真正落子
         const p = pending;
         pending = null;
@@ -273,7 +275,7 @@ const BoardInput = (() => {
     };
     try { canvas.setPointerCapture(e.pointerId); } catch { /* 合成事件没有可捕获的指针 */ }
     // select 模式按下即响应：选中棋子 / 落子，手感比等 click 更快
-    if (st.mode === 'select') commit(pt, false);
+    if (st.mode === 'select') commit(pt, false, st.touch);
   }
 
   function onMove(e) {
@@ -295,7 +297,7 @@ const BoardInput = (() => {
     if (blocked()) { clearPending(); return; }
     // place 模式：点击与拖拽都在松手时落子；select 模式：只有真拖拽才补一次落子
     if (s.mode === 'place' || s.moved) {
-      commit(liftPoint(boardPoint(e), s.touch && s.moved), s.moved);
+      commit(liftPoint(boardPoint(e), s.touch && s.moved), s.moved, s.touch);
     }
   }
 
@@ -383,6 +385,20 @@ const BoardInput = (() => {
     }
   } catch { /* 忽略 */ }
 
+  // 小屏触控提示：可关闭并记住偏好（老用户不用一直看到）
+  (function () {
+    const hint = document.getElementById('touchHint');
+    const closeBtn = document.getElementById('touchHintClose');
+    if (!hint) return;
+    if (prefGet('magnifier:hint', '1') === '0') hint.hidden = true;
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => {
+        hint.hidden = true;
+        prefSet('magnifier:hint', '0');
+      });
+    }
+  })();
+
   // 确认条按钮
   const okBtn = document.getElementById('btnConfirmOk');
   const cancelBtn = document.getElementById('btnConfirmCancel');
@@ -397,7 +413,15 @@ const BoardInput = (() => {
       redraw();
     });
   }
-  if (cancelBtn) cancelBtn.addEventListener('click', clearPending);
+  if (cancelBtn) {
+    cancelBtn.addEventListener('click', () => {
+      const g = activeGame;
+      clearPending();
+      // select 模式取消落子确认时一并取消选中，避免棋盘留着"待落子"的假象
+      if (g && (g.pointerMode || 'select') === 'select' && g.clearSelection) g.clearSelection();
+      redraw();
+    });
+  }
 
   return {
     get dragging() { return !!(st && st.moved); },

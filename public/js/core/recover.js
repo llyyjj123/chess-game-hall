@@ -56,6 +56,7 @@ const GameRecovery = (() => {
         difficulty: g.difficulty,
         boardSize: g.boardSize,
         moves: exportMoves(g),
+        clock: (typeof LocalClock !== 'undefined' && LocalClock.exportState) ? LocalClock.exportState() : null,
         ts: Date.now(),
       }));
     } catch { /* 配额满 / 隐私模式：静默降级为「不提供恢复」 */ }
@@ -94,6 +95,11 @@ const GameRecovery = (() => {
     } finally {
       g._restoring = false;
     }
+    // 恢复快照里的单机计时（与着法数对得上才恢复，否则从 00:00 重新计）
+    if (snap.clock && typeof LocalClock !== 'undefined' && LocalClock.restoreState
+        && Array.isArray(snap.clock.ledger) && snap.clock.ledger.length === snap.moves.length) {
+      LocalClock.restoreState(snap.clock);
+    }
     if (typeof updateSidePanel === 'function') updateSidePanel();
     g.render();
     updateUI();
@@ -126,10 +132,12 @@ const GameRecovery = (() => {
     Dialog.toast('已恢复上一局', { duration: 2500 });
   }
 
-  // 对局进行中离开页面（刷新 / 关标签页）先拦一道
+  // 正常单机对局进行中离开页面（刷新 / 关标签页）才拦一道：
+  // 联机对局已支持刷新恢复、观战与本机复盘预览不属于本机对局，都不应弹离开确认
   window.addEventListener('beforeunload', (e) => {
     const g = activeGame;
     if (!g || g.gameOver || !g.moveHistory || g.moveHistory.length === 0) return;
+    if (g.multiplayer || g.spectating || g.reviewing) return;
     e.preventDefault();
     e.returnValue = '';
   });

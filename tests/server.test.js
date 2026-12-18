@@ -475,6 +475,29 @@ test('联机刷新恢复：rejoin seq=0 返回全量着法（带落子方与先�
   }
 });
 
+test('等待中的房间：房主断线给宽限期，可重新连接恢复等待态', async () => {
+  let A = io(URL(), { transports: ['websocket'] });
+  let A2 = null;
+  try {
+    await wait(300);
+    const created = await emit(A, 'create-room', { gameType: 'gomoku', playerId: 'waitA' });
+    A.close();
+    A = null;
+    await wait(300);
+
+    A2 = io(URL(), { transports: ['websocket'] });
+    await wait(450);
+    const res = await emit(A2, 'rejoin-room', { roomId: created.roomId, playerId: 'waitA', seq: 0 });
+    assert.equal(res.ok, true);
+    assert.equal(res.status, 'waiting');
+    assert.equal(res.side, 'black');
+    assert.deepEqual(res.moves, []);
+  } finally {
+    if (A) A.close();
+    if (A2) A2.close();
+  }
+});
+
 test('观战：中途加入拿历史着法、实时收广播、只读不可走子', async () => {
   const A = io(URL(), { transports: ['websocket'] });
   const B = io(URL(), { transports: ['websocket'] });

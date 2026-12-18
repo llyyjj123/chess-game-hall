@@ -180,12 +180,42 @@ const ReplayIO = (() => {
     return coords.length;
   }
 
+  function clearReplayHash() {
+    if (typeof location === 'undefined' || typeof history === 'undefined' || !history.replaceState) return;
+    if (!location.hash || location.hash.indexOf('replay=') < 0) return;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch { /* 忽略 */ }
+  }
+
   async function openShare(share) {
     if (!share || share.error) throw new Error((share && share.error) || '分享链接无效');
+    // 正在联机 / 观战时打开分享链接：先退出当前房间，避免本地棋盘与房间状态错乱
+    if (typeof mp !== 'undefined') {
+      if (mp.roomId) mp.leaveRoom();
+      else if (mp.spectating) mp.leaveSpectate();
+    }
+    if (typeof multiplayerMode !== 'undefined' && multiplayerMode) {
+      multiplayerMode = false;
+      if (typeof updateSidePanel === 'function') updateSidePanel();
+    }
     await switchGame(share.gameId);
     applyImported(share.gameId, activeGame, share.coords);
+    clearReplayHash();   // 载入后清掉 hash，避免后续新开局 / 刷新又回到旧分享棋谱
     if (typeof Dialog !== 'undefined') Dialog.toast(`已从分享链接载入 ${share.coords.length} 手，进入复盘`);
     return share.coords.length;
+  }
+
+  // 已停留在页面里时，把分享链接贴到地址栏（仅 hash 变化、不刷新页面）也能载入
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('hashchange', () => {
+      const share = readLocationShare();
+      if (!share) return;
+      openShare(share).catch((err) => {
+        clearReplayHash();
+        if (typeof Dialog !== 'undefined') {
+          Dialog.alert('分享链接无法载入：' + (err && err.message ? err.message : err), { title: '载入棋谱失败' });
+        }
+      });
+    });
   }
 
   /* ── 面板按钮 ── */
@@ -283,6 +313,7 @@ const ReplayIO = (() => {
     readLocationShare,
     applyImported,
     openShare,
+    clearReplayHash,
     sync,
   };
 })();

@@ -128,12 +128,23 @@ function updateSidePanel() {
   panelEl.innerHTML = getMPPanelHTML() + (multiplayerMode ? '' : (activeGame.getPanelHTML ? activeGame.getPanelHTML() : ''));
 
   // Bind multiplayer toggle
-  document.getElementById('mpToggle').addEventListener('click', function(e) {
+  document.getElementById('mpToggle').addEventListener('click', async function(e) {
     const btn = e.target.closest('.mp-btn');
     if (!btn) return;
+    const nextOnline = btn.dataset.mode === 'online';
+    if (nextOnline === multiplayerMode) return;   // 点当前已选模式不应清空对局
+    const g = activeGame;
+    const hasMoves = !!(g && g.moveHistory && g.moveHistory.length > 0 && !g.gameOver);
+    if (hasMoves || mp.roomId) {
+      const ok = await Dialog.confirm(
+        '切换模式会重新开始对局' + (mp.roomId ? '并退出当前房间' : '') + '，确定吗？',
+        { title: '切换模式', okText: '切换', cancelText: '继续对局' }
+      );
+      if (!ok) return;
+    }
     this.querySelectorAll('.mp-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    multiplayerMode = btn.dataset.mode === 'online';
+    multiplayerMode = nextOnline;
     if (mp.roomId) mp.leaveRoom();
     if (activeGame) activeGame.newGame();
     // 面板结构随模式变化（联机时不渲染游戏专属控件），必须整块重绘
@@ -177,7 +188,7 @@ function updateExtraActions() {
   if (!activeGame.spectating && !activeGame.gameOver && activeGame.resign) {
     extraHTML += `<button class="btn" id="btnResign" style="width:100%">认输</button>`;
   }
-  if (activeGame.multiplayer && !activeGame.gameOver && mp.roomId && activeGame.constructor.name === 'ChineseChessGame') {
+  if (!activeGame.spectating && activeGame.multiplayer && !activeGame.gameOver && mp.roomId) {
     extraHTML += `<button class="btn" id="btnDraw" style="width:100%">提议和棋</button>`;
   }
   if (activeGame.multiplayer && activeGame.gameOver && mp.roomId) {
@@ -280,10 +291,10 @@ function updateMoveLog(moveText) {
   }
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
+  // 单机计时：每手棋后结算刚走完一方的用时（先结算，快照里的用时才是最新）
+  if (typeof LocalClock !== 'undefined') LocalClock.onMove();
   // 四个棋种每手棋都会走到这里，正好作为「写恢复快照」的统一挂载点
   if (typeof GameRecovery !== 'undefined') GameRecovery.save();
-  // 单机计时：每手棋后结算刚走完一方的用时
-  if (typeof LocalClock !== 'undefined') LocalClock.onMove();
 }
 
 // 棋谱列表点击 → 直接跳到那一手之后的局面（复盘）

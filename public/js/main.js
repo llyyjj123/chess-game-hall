@@ -20,6 +20,7 @@ requestAnimationFrame(async () => {
     try {
       await ReplayIO.openShare(shared);
     } catch (err) {
+      if (ReplayIO.clearReplayHash) ReplayIO.clearReplayHash();
       await switchGame('chinese-chess');
       Dialog.alert('分享链接无法载入：' + (err && err.message ? err.message : err), { title: '载入棋谱失败' });
     }

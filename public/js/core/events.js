@@ -11,10 +11,17 @@
 // 棋盘输入（点击 / 拖拽 / 触摸）已迁到 core/pointer.js，
 // 这里不再监听 canvas 的 click —— 否则会与 pointer 事件重复触发两次落子。
 
-document.getElementById('btnNewGame').addEventListener('click', () => {
+document.getElementById('btnNewGame').addEventListener('click', async () => {
   if (!activeGame) return;
   // 联机中重开会把 multiplayer 置 false 而 mp.roomId 仍在 → 局面错乱，直接拒绝
   if (activeGame.multiplayer && typeof mp !== 'undefined' && mp.roomId) return;
+  const g = activeGame;
+  if (g.moveHistory && g.moveHistory.length > 0 && !g.gameOver) {
+    const ok = await Dialog.confirm('开始新游戏会清空当前对局，确定吗？', {
+      title: '新游戏', okText: '开始新游戏', cancelText: '继续对局',
+    });
+    if (!ok) return;
+  }
   clearMoveLog();
   if (activeGame.newGame) activeGame.newGame();
 });
@@ -28,6 +35,8 @@ document.getElementById('btnUndo').addEventListener('click', () => {
   for (let i = 0; i < undone; i++) {
     if (log.lastChild) log.removeChild(log.lastChild);
   }
+  // 单机计时同步回滚被撤销步数对应的用时段
+  if (undone && typeof LocalClock !== 'undefined' && LocalClock.undo) LocalClock.undo(undone);
 });
 
 // Tab switching

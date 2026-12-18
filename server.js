@@ -298,6 +298,8 @@ io.on('connection', (socket) => {
 
     const joinerSide = oppositeSide(room.host.side, room.gameType);
     room.joiner = { socketId: socket.id, side: joinerSide, playerId: playerId || socket.id };
+    if (room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null; }
+    room.disconnected = null;
     room.status = 'playing';
     room.turn = room.host.side;      // 由先手方开局
     room.seq = 0;
@@ -657,6 +659,23 @@ io.on('connection', (socket) => {
     if (!who) return;
 
     socket.data.roomId = null;
+
+    // 等待中的房间房主断线（手滑刷新等）→ 同样给宽限期重连，超时才销毁
+    if (!immediate && room.status === 'waiting' && !room.joiner) {
+      room.disconnected = who;
+      room.disconnectedAt = Date.now();
+      if (room.graceTimer) clearTimeout(room.graceTimer);
+      room.graceTimer = setTimeout(() => {
+        const r = rooms.get(roomId);
+        if (r && r.disconnected) {
+          r.status = 'finished';
+          io.to(roomId).emit('opponent-left');
+          destroyRoom(roomId, 'waiting reconnect timeout');
+        }
+      }, RECONNECT_MS);
+      console.log(`[room] ${roomId} ${who} disconnected while waiting, grace ${RECONNECT_MS}ms`);
+      return;
+    }
 
     // 对局进行中且是主动断线 → 给宽限期等重连，不立刻销毁
     if (!immediate && room.status === 'playing' && room.joiner) {
