@@ -92,7 +92,7 @@ const PORT = process.env.PORT || 3000;
 /* ── 可调参数 ── */
 const WAITING_TTL_MS   = 5 * 60 * 1000;   // 等待中的房间多久回收
 const FINISHED_TTL_MS  = 10 * 60 * 1000;  // 已结束的房间多久回收
-const RECONNECT_MS     = 30 * 1000;       // 断线重连宽限期
+const RECONNECT_MS     = Number(process.env.RECONNECT_MS) || 30 * 1000;  // 断线重连宽限期（可配置）
 const TURN_MS          = Number(process.env.TURN_MS) || 10 * 60 * 1000;  // 每方基础用时（10 分钟包干）
 const MAX_ROOMS        = 1000;            // 全服房间上限
 const MAX_ROOMS_PER_IP = Number(process.env.MAX_ROOMS_PER_IP) || 5;   // 单 IP 建房上限
@@ -351,7 +351,7 @@ io.on('connection', (socket) => {
     socket.data.roomId = roomId;
 
     const mySide = room[who].side;
-    const oppSide = who === 'host' ? room.joiner.side : room.host.side;
+    const oppSide = room.joiner ? (who === 'host' ? room.joiner.side : room.host.side) : null;
     console.log(`[room] ${roomId} rejoined by ${socket.id} (${who})`);
 
     socket.to(roomId).emit('opponent-reconnected');
@@ -371,6 +371,9 @@ io.on('connection', (socket) => {
       roomId,
       side: mySide,
       opponentSide: oppSide,
+      hostSide: room.host.side,
+      joinerSide: room.joiner ? room.joiner.side : null,
+      firstSide: room.host.side,   // 本局先手方（再来一局后 host 即赢家先手）
       gameType: room.gameType,
       status: room.status,
       boardSize: room.boardSize,

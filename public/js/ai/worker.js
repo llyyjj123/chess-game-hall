@@ -6,7 +6,7 @@
    =============================================================== */
 
 // 与 core/framework.js 的 ASSET_VERSION 保持一致（Worker 访问不到主线程全局），改一处要同步另一处
-const ASSET_VERSION = '2.4.0';
+const ASSET_VERSION = '2.5.0';
 function assetUrl(p) {
   return p + (p.indexOf('?') >= 0 ? '&' : '?') + 'v=' + ASSET_VERSION;
 }

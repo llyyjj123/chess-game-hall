@@ -85,6 +85,13 @@ class MultiplayerManager {
     this._enteringSpectate = false;
     this._spectateBuffer = [];
     this._spectateLastAck = null;
+    // 观战复盘期间到达的实时着法队列（回到实时后补放）
+    this._spectateReviewQueue = [];
+    this._reviewNewMoveNotified = false;
+    // 联机刷新恢复期间缓冲的实时事件
+    this._restoringSession = false;
+    this._sessionBuffer = [];
+    this._restoreLastAck = null;
   }
 
   /* ── 连接与事件 ── */
@@ -117,6 +124,7 @@ class MultiplayerManager {
           if (!res || res.error) {
             Dialog.alert('房间已失效：' + ((res && res.error) || '未知原因'), { title: '房间已失效' });
             this.roomId = null;
+            this._clearSession();
             if (activeGame) { activeGame.multiplayer = false; activeGame.mySide = null; }
           } else {
             this.mySide = res.side;
@@ -155,6 +163,7 @@ class MultiplayerManager {
               if (activeGame._calcSizes) activeGame._calcSizes();
               activeGame.render();
             }
+            this._saveSession();
           }
           updateMPPanel();
           updateUI();
@@ -172,6 +181,7 @@ class MultiplayerManager {
     this.socket.on('game-start', (p) => {
       if (this._enteringSpectate) return;   // 进入观战过程中，稍后统一按快照重放
       if (this.spectating) {
+        this._dropSpectateReview();
         this.mySide = p.hostSide || this.mySide;
         this.oppSide = p.joinerSide || this.oppSide;
         this.spectateStatus = 'playing';
@@ -202,12 +212,19 @@ class MultiplayerManager {
         activeGame.opponentSide = p.opponentSide;
         if (activeGame._calcSizes) { activeGame._calcSizes(); activeGame.render(); }
       }
+      this._saveSession();
       updateMPPanel();
       updateUI();
     });
 
     this.socket.on('opponent-move', ({ moveData, side, seq }) => {
       if (this._enteringSpectate) { this._spectateBuffer.push({ kind: 'move', moveData, side, seq }); return; }
+      if (this._restoringSession) { this._sessionBuffer.push({ kind: 'move', moveData, side, seq }); return; }
+      if (this.spectating && activeGame && activeGame.reviewing) {
+        this._queueSpectateReview({ kind: 'move', moveData, side, seq });
+        return;
+      }
+      this._reviewNewMoveNotified = false;
       if (activeGame && activeGame.applyOpponentMove) activeGame.applyOpponentMove(moveData, side);
       if (this.spectating && activeGame && activeGame.gameOver) {
         this.spectateStatus = 'finished';
@@ -217,6 +234,12 @@ class MultiplayerManager {
 
     this.socket.on('opponent-pass', (p) => {
       if (this._enteringSpectate) { this._spectateBuffer.push({ kind: 'pass', side: p && p.side }); return; }
+      if (this._restoringSession) { this._sessionBuffer.push({ kind: 'pass', side: p && p.side }); return; }
+      if (this.spectating && activeGame && activeGame.reviewing) {
+        this._queueSpectateReview({ kind: 'pass', side: p && p.side });
+        return;
+      }
+      this._reviewNewMoveNotified = false;
       if (activeGame && activeGame.applyOpponentPass) activeGame.applyOpponentPass(p && p.side);
       if (this.spectating && activeGame && activeGame.gameOver) {
         this.spectateStatus = 'finished';
@@ -227,6 +250,7 @@ class MultiplayerManager {
     // 服务端回执：同步时钟与回合
     this.socket.on('move-ack', (p) => {
       if (this._enteringSpectate) { this._spectateLastAck = p; return; }
+      if (this._restoringSession) { this._restoreLastAck = p; return; }
       this.applyClock(p);
       this._lastRejected = null;
       this._pendingAction = null;   // 被接受，本地那一手不用回滚
@@ -269,6 +293,7 @@ class MultiplayerManager {
 
     this.socket.on('state-mismatch', () => {
       if (!activeGame) return;
+      if (this.spectating && activeGame.reviewing) this._dropSpectateReview();
       activeGame.gameOver = true;
       activeGame.winnerSide = null;
       activeGame.gameResult = '检测到双方局面不一致，对局终止';
@@ -281,6 +306,7 @@ class MultiplayerManager {
     // 超时判负
     this.socket.on('flag-fall', ({ side }) => {
       if (!activeGame) return;
+      if (this.spectating && activeGame.reviewing) this._dropSpectateReview();
       activeGame.gameOver = true;
       if (this.spectating) {
         activeGame.winnerSide = side === this.mySide ? this.oppSide : this.mySide;
@@ -312,9 +338,12 @@ class MultiplayerManager {
       if (this.spectating) updateMPPanel();
     });
 
-    // 房间被销毁（过期 / 玩家离开等）：观战者收到后结束观战
+    // 房间被销毁（过期 / 玩家离开等）：观战者收到后结束观战，玩家清掉本地恢复会话
     this.socket.on('room-closed', () => {
-      if (!this.spectating) return;
+      if (!this.spectating) {
+        if (this.roomId) this._clearSession();
+        return;
+      }
       this._exitSpectateLocal();
       Dialog.alert('房间已关闭', { title: '观战结束' });
       updateMPPanel();
@@ -339,6 +368,7 @@ class MultiplayerManager {
       this.clock = null;
       this.offline = false;
       this.clockPaused = false;
+      this._clearSession();
       if (activeGame) {
         activeGame.multiplayer = false;
         activeGame.mySide = null;
@@ -361,6 +391,7 @@ class MultiplayerManager {
       if (!activeGame) return;
       activeGame.gameOver = true;
       if (this.spectating) {
+        if (activeGame.reviewing) this._dropSpectateReview();
         const loser = p && p.side;
         activeGame.winnerSide = loser ? (loser === this.mySide ? this.oppSide : this.mySide) : null;
         activeGame.gameResult = loser ? (getMPSideLabel(loser, activeGameId || this.gameType) + '认输') : '对局已结束';
@@ -398,6 +429,7 @@ class MultiplayerManager {
 
     this.socket.on('draw-agreed', () => {
       if (activeGame) {
+        if (this.spectating && activeGame.reviewing) this._dropSpectateReview();
         activeGame.gameOver = true;
         activeGame.winnerSide = null;
         activeGame.gameResult = '和棋！双方协议和棋';
@@ -411,6 +443,7 @@ class MultiplayerManager {
     this.socket.on('rematch-start', (p) => {
       if (this._enteringSpectate) return;
       if (this.spectating) {
+        this._dropSpectateReview();
         this.seq = 0;
         this.applyClock(p);
         this.mySide = p.hostSide;
@@ -492,6 +525,7 @@ class MultiplayerManager {
       this.mySide = res.side;
       this.oppSide = null;
       this.seq = 0;
+      this._saveSession();
       updateMPPanel();
       updateUI();
     });
@@ -521,9 +555,153 @@ class MultiplayerManager {
         activeGame.opponentSide = this.oppSide;
         if (activeGame._calcSizes) { activeGame._calcSizes(); activeGame.render(); }
       }
+      this._saveSession();
       updateMPPanel();
       updateUI();
     });
+  }
+
+  /* ── 联机对局会话持久化：刷新页面后恢复 ── */
+  _sessionKey() { return 'chess:mpSession'; }
+
+  _saveSession() {
+    if (!this.roomId || !this.gameType || this.spectating) return;
+    try {
+      localStorage.setItem(this._sessionKey(), JSON.stringify({
+        roomId: this.roomId,
+        gameType: this.gameType,
+        mySide: this.mySide,
+        boardSize: activeGame && activeGameId === 'go' ? activeGame.boardSize : null,
+        ts: Date.now(),
+      }));
+    } catch { /* 隐私模式忽略 */ }
+  }
+
+  _clearSession() {
+    try { localStorage.removeItem(this._sessionKey()); } catch { /* 忽略 */ }
+  }
+
+  loadSavedSession() {
+    try {
+      const raw = localStorage.getItem(this._sessionKey());
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (!s || !s.roomId || !s.gameType) return null;
+      if (typeof s.ts === 'number' && Date.now() - s.ts > 2 * 60 * 60 * 1000) {
+        this._clearSession();
+        return null;
+      }
+      return s;
+    } catch {
+      this._clearSession();
+      return null;
+    }
+  }
+
+  // 刷新后尝试恢复联机席位：切棋种 → 请求全量着法 → 从空盘重放 → 恢复时钟与落子权
+  async tryRestoreSession(sess) {
+    if (!sess || !sess.roomId || !sess.gameType) return { ok: false, reason: 'bad-session' };
+    this.gameType = sess.gameType;
+    try {
+      await this.connect();
+    } catch {
+      return { ok: false, reason: 'connect-failed' };
+    }
+    return new Promise((resolve) => {
+      this.socket.emit('rejoin-room', { roomId: sess.roomId, playerId: getPlayerId(), seq: 0 }, (res) => {
+        if (!res || res.error) {
+          this._clearSession();
+          resolve({ ok: false, reason: (res && res.error) || '房间已失效' });
+          return;
+        }
+        this._finishRestoreSession(res).then(
+          () => resolve({ ok: true }),
+          (err) => {
+            console.error('[MP] 恢复联机对局失败:', err);
+            this._clearSession();
+            this._restoringSession = false;
+            this._sessionBuffer = [];
+            this._restoreLastAck = null;
+            resolve({ ok: false, reason: (err && err.message) || '恢复失败' });
+          }
+        );
+      });
+    });
+  }
+
+  async _finishRestoreSession(res) {
+    this._restoringSession = true;
+    this._sessionBuffer = [];
+    this._restoreLastAck = null;
+    try {
+      if (activeGameId !== res.gameType) await switchGame(res.gameType);
+      if (!activeGame) throw new Error('棋盘尚未就绪');
+      if (res.gameType === 'go' && res.boardSize) activeGame.boardSize = res.boardSize;
+      activeGame.newGame();
+      let maxSeq = res.seq || 0;
+      const waiting = res.status === 'waiting';
+      if (waiting) {
+        activeGame.multiplayer = false;
+        activeGame.mySide = null;
+        activeGame.opponentSide = null;
+      } else {
+        activeGame.multiplayer = true;
+        activeGame.spectating = false;
+        activeGame.mySide = res.side;
+        activeGame.opponentSide = res.opponentSide;
+        if (res.firstSide) setGameTurn(activeGame, res.gameType, res.firstSide);
+        activeGame._restoring = true;
+        try {
+          for (const m of res.moves || []) {
+            if (m.kind === 'pass') {
+              if (activeGame.applyOpponentPass) activeGame.applyOpponentPass(m.side);
+            } else if (activeGame.applyOpponentMove) {
+              activeGame.applyOpponentMove(m.moveData, m.side);
+            }
+          }
+        } finally {
+          activeGame._restoring = false;
+        }
+        // 恢复期间到达的新着法按到达顺序补放
+        const buffered = this._sessionBuffer.filter((m) => typeof m.seq !== 'number' || m.seq > (res.seq || 0));
+        if (buffered.length) {
+          activeGame._restoring = true;
+          try {
+            for (const m of buffered) {
+              if (m.kind === 'pass') {
+                if (activeGame.applyOpponentPass) activeGame.applyOpponentPass(m.side);
+              } else if (activeGame.applyOpponentMove) {
+                activeGame.applyOpponentMove(m.moveData, m.side);
+              }
+              if (typeof m.seq === 'number' && m.seq > maxSeq) maxSeq = m.seq;
+            }
+          } finally {
+            activeGame._restoring = false;
+          }
+        }
+      }
+      this.roomId = res.roomId;
+      this.gameType = res.gameType;
+      this.mySide = res.side || null;
+      this.oppSide = res.opponentSide || null;
+      this.seq = maxSeq;
+      this.clock = null;
+      this.applyClock(res);
+      const lastAck = this._restoreLastAck;
+      if (lastAck) this.applyClock(lastAck);
+      multiplayerMode = true;
+      this._saveSession();
+      if (activeGame._calcSizes) activeGame._calcSizes();
+      if (activeGame.render) activeGame.render();
+      updateSidePanel();
+      updateMPPanel();
+      updateUI();
+      Dialog.toast('已恢复联机对局', { duration: 2500 });
+    } finally {
+      this._restoringSession = false;
+      this._sessionBuffer = [];
+      this._restoreLastAck = null;
+    }
   }
 
   /* ── 观战（只读第三人） ── */
@@ -570,6 +748,8 @@ class MultiplayerManager {
     this._enteringSpectate = true;
     this._spectateBuffer = [];
     this._spectateLastAck = null;
+    this._spectateReviewQueue = [];
+    this._reviewNewMoveNotified = false;
     multiplayerMode = true;
     try {
       if (activeGameId !== res.gameType) await switchGame(res.gameType);
@@ -617,6 +797,48 @@ class MultiplayerManager {
     if (!isReconnect && this.spectateStatus === 'waiting') Dialog.toast('已进入观战，等待对局开始…');
   }
 
+  // 观战复盘时挂起实时着法，回到「实时」后统一补放
+  _queueSpectateReview(item) {
+    if (!this._spectateReviewQueue) this._spectateReviewQueue = [];
+    this._spectateReviewQueue.push(item);
+    if (!this._reviewNewMoveNotified) {
+      this._reviewNewMoveNotified = true;
+      Dialog.toast('有新着法，回到「实时」后同步', { duration: 2600 });
+    }
+  }
+
+  _dropSpectateReview() {
+    if (activeGame && activeGame.reviewing) activeGame.exitReview();
+    this._spectateReviewQueue = [];
+    this._reviewNewMoveNotified = false;
+  }
+
+  flushSpectateQueue() {
+    const q = this._spectateReviewQueue || [];
+    this._spectateReviewQueue = [];
+    this._reviewNewMoveNotified = false;
+    if (!this.spectating || !activeGame || q.length === 0) return;
+    if (activeGame.reviewing) activeGame.exitReview();
+    activeGame._restoring = true;
+    try {
+      for (const m of q) {
+        if (m.kind === 'pass') {
+          if (activeGame.applyOpponentPass) activeGame.applyOpponentPass(m.side);
+        } else if (activeGame.applyOpponentMove) {
+          activeGame.applyOpponentMove(m.moveData, m.side);
+        }
+        if (typeof m.seq === 'number' && m.seq > this.seq) this.seq = m.seq;
+      }
+    } finally {
+      activeGame._restoring = false;
+    }
+    if (activeGame.gameOver) this.spectateStatus = 'finished';
+    if (activeGame._calcSizes) activeGame._calcSizes();
+    if (activeGame.render) activeGame.render();
+    updateMPPanel();
+    updateUI();
+  }
+
   // 只清理本地观战状态（并向服务端退订）
   _exitSpectateLocal() {
     const rid = this.spectateRoom;
@@ -633,9 +855,12 @@ class MultiplayerManager {
     this.mySide = null;
     this.oppSide = null;
     this._spectateBuffer = [];
+    this._spectateReviewQueue = [];
+    this._reviewNewMoveNotified = false;
     this._enteringSpectate = false;
     if (rid && this.socket) this.socket.emit('leave-room', { roomId: rid });
     if (activeGame) {
+      if (activeGame.reviewing) activeGame.exitReview();
       activeGame.spectating = false;
       activeGame.multiplayer = false;
       activeGame.mySide = null;
@@ -693,6 +918,7 @@ class MultiplayerManager {
     this.seq = 0;
     this.offline = false;
     this.clockPaused = false;
+    this._clearSession();
     if (activeGame) {
       activeGame.multiplayer = false;
       activeGame.mySide = null;

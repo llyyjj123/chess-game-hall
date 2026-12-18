@@ -1578,10 +1578,14 @@ class ChessGame {
   getCapturedHTML() {
     const sortP = p => [...p].sort((a,b)=>IC_VALUES[b.type]-IC_VALUES[a.type]);
     const toHTML = (arr, cls) => sortP(arr).map(p => `<span class="${cls}">${this._getPieceChar(p.type, p.side)}</span>`).join('') || '<span class="empty-hint">暂无</span>';
+    const sum = (arr) => arr.reduce((s, p) => s + (p.type === IC_KING ? 0 : IC_VALUES[p.type]), 0);
+    const diff = sum(this.capturedByWhite) - sum(this.capturedByBlack);
+    const diffText = diff === 0 ? '均势' : (diff > 0 ? `白方 +${diff}` : `黑方 +${-diff}`);
     return `<div class="captured-group"><div class="captured-label"><span class="dot red-dot"></span> 白方吃子</div>
       <div class="captured-intl">${toHTML(this.capturedByWhite, 'captured-piece black-piece')}</div></div>
       <div class="captured-group"><div class="captured-label"><span class="dot black-dot"></span> 黑方吃子</div>
-      <div class="captured-intl">${toHTML(this.capturedByBlack, 'captured-piece red-piece')}</div></div>`;
+      <div class="captured-intl">${toHTML(this.capturedByBlack, 'captured-piece red-piece')}</div></div>
+      <div class="material-diff" aria-live="polite">子力差：${diffText}</div>`;
   }
 
   getStatusText() {

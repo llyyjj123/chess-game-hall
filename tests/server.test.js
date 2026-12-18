@@ -434,6 +434,47 @@ test('服务端权威规则：五子连珠终局后胜者由服务端判定', as
   }
 });
 
+test('联机刷新恢复：rejoin seq=0 返回全量着法（带落子方与先手方）', async () => {
+  const A = io(URL(), { transports: ['websocket'] });
+  const B = io(URL(), { transports: ['websocket'] });
+  let A2 = null;
+  try {
+    await wait(300);
+    const created = await emit(A, 'create-room', { gameType: 'gomoku', playerId: 'resA' });
+    await emit(B, 'join-room', { roomId: created.roomId, gameType: 'gomoku', playerId: 'resB' });
+    const RID = created.roomId;
+
+    const om1 = once(B, 'opponent-move');
+    A.emit('move', { roomId: RID, moveData: { row: 9, col: 9 }, seq: 1 });
+    await om1;
+    const om2 = once(A, 'opponent-move');
+    B.emit('move', { roomId: RID, moveData: { row: 10, col: 10 }, seq: 2 });
+    await om2;
+
+    // 模拟页面刷新：旧连接断开，新连接带 seq=0 重连
+    A.close();
+    await wait(300);
+    A2 = io(URL(), { transports: ['websocket'] });
+    await wait(500);
+    const res = await emit(A2, 'rejoin-room', { roomId: RID, playerId: 'resA', seq: 0 });
+    assert.equal(res.ok, true);
+    assert.equal(res.status, 'playing');
+    assert.equal(res.side, 'black');
+    assert.equal(res.opponentSide, 'white');
+    assert.equal(res.firstSide, 'black');
+    assert.equal(res.seq, 2);
+    assert.equal(res.moves.length, 2, 'seq=0 应回传完整着法用于重建棋盘');
+    assert.equal(res.moves[0].side, 'black');
+    assert.equal(res.moves[0].moveData.row, 9);
+    assert.equal(res.moves[1].side, 'white');
+    assert.equal(res.moves[1].moveData.row, 10);
+  } finally {
+    if (A) A.close();
+    B.close();
+    if (A2) A2.close();
+  }
+});
+
 test('观战：中途加入拿历史着法、实时收广播、只读不可走子', async () => {
   const A = io(URL(), { transports: ['websocket'] });
   const B = io(URL(), { transports: ['websocket'] });

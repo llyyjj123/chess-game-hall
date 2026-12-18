@@ -78,6 +78,51 @@ const BoardInput = (() => {
     fn(c, sx, sy, (g.pieceR || g.stoneR || 10) * sx, themeColors());
   }
 
+  // 触摸拖拽时的局部放大镜：从主画布裁一块以目标点为中心的放大区域，画在手指上方
+  function drawMagnifier(c, sx, sy, r, T, pt, cell) {
+    const g = activeGame;
+    const cssW = canvas.clientWidth, cssH = canvas.clientHeight;
+    if (!cssW || !cssH) return;
+    const R = Math.max(42, Math.min(58, cssW * 0.15));
+    const zoom = 2;
+    let mx = pt.x * sx;
+    let my = pt.y * sy - (R + (g.cellSize || 30) * 0.9);
+    if (my < R + 4) my = pt.y * sy + R + (g.cellSize || 30) * 0.9;
+    mx = Math.max(R + 4, Math.min(cssW - R - 4, mx));
+    my = Math.max(R + 4, Math.min(cssH - R - 4, my));
+
+    c.save();
+    c.beginPath();
+    c.arc(mx, my, R, 0, Math.PI * 2);
+    c.clip();
+    c.fillStyle = T.boardBg;
+    c.fillRect(mx - R, my - R, R * 2, R * 2);
+    c.translate(mx, my);
+    c.scale(zoom, zoom);
+    // drawImage 的源坐标是后备缓冲像素，由浏览器自动缩放到当前用户坐标
+    c.drawImage(canvas, 0, 0, canvas.width, canvas.height, -(pt.x * sx), -(pt.y * sy), cssW, cssH);
+    if (cell) {
+      const p = getBoardXY(cell.row, cell.col);
+      c.beginPath();
+      c.arc(p.x * sx, p.y * sy, r + 3, 0, Math.PI * 2);
+      c.strokeStyle = T.accent;
+      c.lineWidth = 2;
+      c.stroke();
+    }
+    c.restore();
+
+    c.beginPath();
+    c.arc(mx, my, R, 0, Math.PI * 2);
+    c.strokeStyle = T.accent;
+    c.lineWidth = 3;
+    c.stroke();
+    c.beginPath();
+    c.arc(mx, my, R + 2.5, 0, Math.PI * 2);
+    c.strokeStyle = T.boardFrame || T.boardLine;
+    c.lineWidth = 1;
+    c.stroke();
+  }
+
   function drawDrag(pt, cell) {
     withOverlay((c, sx, sy, r, T) => {
       if (cell) {
@@ -94,6 +139,10 @@ const BoardInput = (() => {
       c.fillStyle = T.accent;
       c.fill();
       c.globalAlpha = 1;
+      // 小屏触屏拖拽时显示放大镜，解决格子太小指尖遮挡看不清落点的问题
+      if (st && st.touch && cell && (activeGame.cellSize || 0) < 44) {
+        drawMagnifier(c, sx, sy, r, T, pt, cell);
+      }
     });
   }
 
@@ -252,9 +301,10 @@ const BoardInput = (() => {
 
   function onCancel() {
     st = null;
-    // 这里只放弃手势，不能 clearPending()：pointerup 里 releasePointerCapture 之后
-    // 浏览器会补发一次 lostpointercapture，会把刚挂起的「落子确认」直接清掉。
-    // 确认状态由「确认落子 / 取消」按钮、下一次点击或切棋种时的 reset() 负责清理。
+    // 放弃手势并重画浮层（清掉放大镜 / 拖拽残影），但不能 clearPending()：
+    // pointerup 里 releasePointerCapture 之后浏览器会补发 lostpointercapture，
+    // 若清掉 pending 会把刚挂起的「落子确认」直接清掉；redraw() 会保留确认预览。
+    redraw();
   }
 
   canvas.addEventListener('pointerdown', onDown);
@@ -325,6 +375,13 @@ const BoardInput = (() => {
   });
   document.addEventListener('keydown', () => { keyboardMode = true; }, true);
   canvas.addEventListener('pointerdown', () => { keyboardMode = false; }, true);
+
+  // 真触屏设备标记：小屏操作提示只在触屏设备显示，避免桌面窄窗口误显示
+  try {
+    if (typeof navigator !== 'undefined' && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window)) {
+      document.documentElement.dataset.touch = '1';
+    }
+  } catch { /* 忽略 */ }
 
   // 确认条按钮
   const okBtn = document.getElementById('btnConfirmOk');

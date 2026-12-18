@@ -623,6 +623,27 @@ canvas:focus-visible {
 /* 空占位（替代原先硬编码的 #666） */
 .empty-hint { font-size: var(--fs-xs); color: var(--text-3); }
 
+/* 吃子区底部的子力差（第 6 批补充） */
+.material-diff {
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  padding: var(--sp-1) 0;
+  letter-spacing: .5px;
+}
+
+/* 小屏触控提示（真实触屏设备才显示） */
+.touch-hint {
+  display: none;
+  margin-top: var(--sp-2);
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+@media (max-width: 640px) {
+  html[data-touch="1"] .touch-hint { display: block; }
+}
+
 /* ── Review bar ── */
 .review-bar {
   display: flex;
