@@ -10,6 +10,8 @@ const { ctx, instances } = loadFrontend();
 const ReplayIO = vm.runInContext('ReplayIO', ctx);
 const cc = instances['chinese-chess'];
 const ic = instances['chess'];
+const gk = instances['gomoku'];
+const go = instances['go'];
 
 function cloneBoard(b) {
   return b.map((row) => row.map((p) => (p ? { ...p } : null)));
@@ -132,7 +134,66 @@ test('分享链接：编码 / 解码与容错', () => {
   assert.equal(s2.gameId, 'chess');
   assert.equal(s2.coords.length, 2);
 
-  assert.throws(() => ReplayIO.decodeShare('#replay=gomoku:1,2'), /不受支持/);
+  assert.throws(() => ReplayIO.decodeShare('#replay=badgame:a1a2'), /不受支持/);
   assert.throws(() => ReplayIO.decodeShare('#replay=chess:not-a-move'), /无法识别/);
-  assert.throws(() => ReplayIO.encodeShare('gomoku', { moveHistory: [{ move: { fromRow: 0, fromCol: 0, toRow: 0, toCol: 1 } }] }), /不支持/);
+});
+
+test('五子棋：导出文本 → 解析 → 导入重放并进入复盘', () => {
+  gk.init();
+  const stones = [[9, 9, 1], [10, 10, 2], [9, 10, 1], [10, 11, 2]];
+  for (const [r, c, p] of stones) {
+    gk.currentPlayer = p;
+    gk._placeStone(r, c, p);
+    gk.currentPlayer = 3 - p;
+  }
+  const expect = gk.board.map((row) => row.slice());
+  const text = ReplayIO.exportText('gomoku', gk);
+  assert.match(text, /五子棋棋谱/);
+  assert.match(text, /1\. ● \(10,10\)\(r9c9\) ○ \(11,11\)\(r10c10\)/);
+  const coords = ReplayIO.parseText('gomoku', text);
+  assert.deepEqual(coords.map((c) => c.token), ['r9c9', 'r10c10', 'r9c10', 'r10c11']);
+
+  const n = ReplayIO.applyImported('gomoku', gk, coords);
+  assert.equal(n, 4);
+  assert.equal(gk.reviewing, true);
+  assert.equal(gk._reviewPly, 4);
+  assert.deepEqual(gk._boardAt(4), expect);
+  gk.exitReview();
+  assert.deepEqual(gk.board, expect);
+  assertNoBoardBefore(gk);
+});
+
+function assertNoBoardBefore(game) {
+  for (const e of game.moveHistory) {
+    assert.equal(Object.prototype.hasOwnProperty.call(e, 'boardBefore'), false);
+  }
+}
+
+test('围棋：导出 / 导入含停着与棋盘大小，分享链接带尺寸', () => {
+  go.init();
+  go.boardSize = 9;
+  go.board = Array.from({ length: 9 }, () => Array(9).fill(0));
+  go.currentPlayer = 1; go._placeStone(4, 4);
+  go.currentPlayer = 2; go._placeStone(4, 5);
+  go.currentPlayer = 1; go._recordPass();
+  const expect = go.board.map((row) => row.slice());
+  const text = ReplayIO.exportText('go', go);
+  assert.match(text, /围棋棋谱（9 路）/);
+  assert.match(text, /停着\(pass\)/);
+  const coords = ReplayIO.parseText('go', text);
+  assert.deepEqual(coords.map((c) => c.token), ['r4c4', 'r4c5', 'pass']);
+  assert.equal(ReplayIO.applyImported('go', go, coords, { boardSize: 9 }), 3);
+  assert.equal(go.reviewing, true);
+  assert.equal(go._reviewPly, 3);
+  assert.deepEqual(go._boardAt(3), expect);
+  assert.equal(go.moveHistory[2].pass, true);
+  go.exitReview();
+
+  const hash = ReplayIO.encodeShare('go', go);
+  assert.equal(hash, '#replay=go:9:r4c4,r4c5,pass');
+  const s = ReplayIO.decodeShare(hash);
+  assert.equal(s.gameId, 'go');
+  assert.equal(s.boardSize, 9);
+  assert.deepEqual(s.coords.map((c) => c.token), ['r4c4', 'r4c5', 'pass']);
+  assert.equal(s.coords[2].pass, true);
 });
