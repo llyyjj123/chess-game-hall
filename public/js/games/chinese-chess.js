@@ -1125,3 +1125,9 @@ class ChineseChessGame {
   }
 }
 
+// ── 自注册 ──
+// 棋种脚本按需加载（见 core/platform.js 的 loadGameScript），加载完自己登记进注册表。
+// 主线程用 registerGame，Worker 用 registerWorkerGame，两边互不可见，用 typeof 判断。
+if (typeof registerGame === 'function') registerGame('chinese-chess', ChineseChessGame);
+if (typeof registerWorkerGame === 'function') registerWorkerGame('chinese-chess', ChineseChessGame);
+

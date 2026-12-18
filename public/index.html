@@ -4,15 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>棋类游戏大厅</title>
-<script src="js/core/theme-init.js"></script>
-<link rel="stylesheet" href="css/tokens.css">
-<link rel="stylesheet" href="css/base.css">
-<link rel="stylesheet" href="css/layout.css">
-<link rel="stylesheet" href="css/components.css">
-<link rel="stylesheet" href="css/responsive.css">
+<link rel="icon" href="favicon.svg?v=2.0.0" type="image/svg+xml">
+<script src="js/core/theme-init.js?v=2.0.0"></script>
+<link rel="stylesheet" href="css/app.css?v=2.0.0">
 </head>
 <body>
-<script src="/socket.io/socket.io.js"></script>
 
 <header class="app-header">
   <div>
@@ -85,21 +81,21 @@
   <div class="promo-options" id="promoOptions"></div>
 </div>
 
-<script src="js/core/framework.js"></script>
-<script src="js/core/prefs.js"></script>
-<script src="js/core/sound.js"></script>
-<script src="js/core/anim.js"></script>
-<script src="js/core/platform.js"></script>
-<script src="js/core/events.js"></script>
-<script src="js/core/theme.js"></script>
-<script src="js/ai/search.js"></script>
-<script src="js/ai/engine.js"></script>
-<script src="js/net/multiplayer.js"></script>
-<script src="js/games/chinese-chess.js"></script>
-<script src="js/games/gomoku.js"></script>
-<script src="js/games/chess.js"></script>
-<script src="js/games/go.js"></script>
-<script src="js/main.js"></script>
+<!-- 首屏只加载平台层。棋种脚本由 core/platform.js 的 loadGameScript() 按需注入，
+     socket.io 客户端由 net/multiplayer.js 在进入联机模式时注入，都不在首屏请求里。
+     资源 URL 统一带 ?v=，配合服务端 immutable 强缓存；改资源后递增 framework.js 里的 ASSET_VERSION。 -->
+<script defer src="js/core/framework.js?v=2.0.0"></script>
+<script defer src="js/core/prefs.js?v=2.0.0"></script>
+<script defer src="js/core/sound.js?v=2.0.0"></script>
+<script defer src="js/core/anim.js?v=2.0.0"></script>
+<script defer src="js/core/dialog.js?v=2.0.0"></script>
+<script defer src="js/core/platform.js?v=2.0.0"></script>
+<script defer src="js/core/events.js?v=2.0.0"></script>
+<script defer src="js/core/theme.js?v=2.0.0"></script>
+<script defer src="js/ai/search.js?v=2.0.0"></script>
+<script defer src="js/ai/engine.js?v=2.0.0"></script>
+<script defer src="js/net/multiplayer.js?v=2.0.0"></script>
+<script defer src="js/main.js?v=2.0.0"></script>
 
 </body>
 </html>

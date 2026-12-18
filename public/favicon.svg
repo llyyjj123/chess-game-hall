@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="棋类游戏大厅">
+  <rect width="64" height="64" rx="14" fill="#e5cd9c"/>
+  <g stroke="#9a7848" stroke-width="2.5" stroke-linecap="round" fill="none">
+    <path d="M14 14h36M14 26h36M14 38h36M14 50h36M14 14v36M26 14v36M38 14v36M50 14v36"/>
+  </g>
+  <circle cx="32" cy="32" r="11" fill="#fdfaf2" stroke="#b8422f" stroke-width="3"/>
+</svg>

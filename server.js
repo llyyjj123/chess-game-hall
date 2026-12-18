@@ -71,7 +71,20 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
 }));
 app.use(compression());
-app.use(express.static(PUBLIC_DIR));
+// 静态资源缓存策略：
+// · 带 ?v= 的资源（index.html 里所有引用都是这种）→ immutable 强缓存 7 天，浏览器不再发协商请求
+// · HTML 与不带版本号的裸路径 → no-cache，每次走 ETag 协商，避免改了文件后老用户一直拿旧版本
+app.use(express.static(PUBLIC_DIR, {
+  maxAge: '7d',
+  setHeaders(res, filePath) {
+    const url = (res.req && (res.req.originalUrl || res.req.url)) || '';
+    if (filePath.endsWith('.html') || !/[?&]v=/.test(url)) {
+      res.setHeader('Cache-Control', 'no-cache');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+    }
+  },
+}));
 
 const PORT = process.env.PORT || 3000;
 

@@ -14,7 +14,7 @@ const AIEngine = (() => {
 
   function spawn() {
     try {
-      const w = new Worker('js/ai/worker.js');
+      const w = new Worker(assetUrl('js/ai/worker.js'));
       w.onmessage = (e) => {
         const { searchId, move, error } = (e && e.data) || {};
         if (!pending || pending.id !== searchId) return;   // 过期结果直接丢弃

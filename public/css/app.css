@@ -1,0 +1,754 @@
+/* ===================================================================
+   app.css — 样式合集（单文件，减少首屏请求数）
+   由 tokens → base → layout → components → responsive 依次拼接而成，
+   顺序不可调换：responsive 段的断点覆盖依赖前面各段的同名声明。
+   末尾追加：对话框 / 轻提示（core/dialog.js）、棋种加载态。
+   主题通过 <html data-theme="dark|light"> 切换，默认深色。
+   =================================================================== */
+
+/* ── tokens：设计变量 ────────────────────────────────────────────
+   现代 + 简约方向：统一标尺、单一强调色、扁平表面、去掉发光。 */
+
+/* 字体：原先 @import Google Fonts（Ma Shan Zheng / Noto Sans SC）。
+   该域名在中国大陆不可达，而 @import 在样式表里是渲染阻塞的 —— 首屏要等两次跨境往返，
+   失败时直接白屏数秒，同时把用户 IP 暴露给第三方。改为纯本地字体栈，
+   标题回退到楷体，界面回退到系统 UI 字体。 */
+
+:root {
+  /* ── 字体：控件用无衬线，标题用书法体，棋子用楷体 ── */
+  --font-ui: 'Noto Sans SC', -apple-system, 'Segoe UI', system-ui, sans-serif;
+  --font-title: 'Ma Shan Zheng', 'KaiTi', 'STKaiti', serif;
+  --font-piece: 'KaiTi', 'STKaiti', 'Noto Serif SC', serif;
+
+  /* ── 字号标尺 ── */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 19px;
+  --fs-2xl: 26px;
+
+  /* ── 间距标尺 ── */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* ── 圆角标尺 ── */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+
+  /* ── 动效 ── */
+  --ease: cubic-bezier(.2, .8, .3, 1);
+  --dur: 160ms;
+
+  /* ── 棋盘配色（两套主题共用木色棋盘） ── */
+  --board-bg: #e5cd9c;
+  --board-line: #9a7848;
+  --board-frame: #2a2118;
+  --piece-face: #fdfaf2;
+  --piece-red: #b8422f;
+  --piece-black: #2f3a45;
+}
+
+/* ── 深色主题（默认） ── */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121110;
+  --surface-1: #1a1816;
+  --surface-2: #221f1b;
+  --surface-3: #2b2721;
+  --border: #302b25;
+  --border-strong: #443c32;
+  --text: #ece6dc;
+  --text-2: #a1968a;
+  --text-3: #6e655b;
+  --accent: #c9a961;
+  --accent-soft: rgba(201, 169, 97, .12);
+  --accent-ink: #1a1816;
+  --danger: #d0563f;
+  --success: #6aa878;
+  --warn: #d59b4a;
+}
+
+/* ── 浅色主题 ── */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f3ed;
+  --surface-1: #ffffff;
+  --surface-2: #faf8f4;
+  --surface-3: #efeae1;
+  --border: #e3ddd2;
+  --border-strong: #cdc3b4;
+  --text: #23201b;
+  --text-2: #6d6459;
+  --text-3: #9c928a;
+  --accent: #8a6a2f;
+  --accent-soft: rgba(138, 106, 47, .10);
+  --accent-ink: #ffffff;
+  --danger: #b8422f;
+  --success: #4a7c52;
+  --warn: #a8762c;
+}
+/* ===================================================================
+   base.css — 重置、排版、页面骨架、关键帧
+   简约化：去掉背景渐变与文字发光，改用纯色底 + 无衬线正文。
+   =================================================================== */
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  background: var(--bg);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  color: var(--text);
+  padding: var(--sp-5) var(--sp-4);
+  -webkit-font-smoothing: antialiased;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+/* ── Header ── */
+.app-header {
+  width: 100%;
+  max-width: 1200px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+
+.app-title {
+  font-family: var(--font-title);
+  font-size: var(--fs-2xl);
+  font-weight: 400;
+  color: var(--accent);
+  line-height: 1.1;
+  letter-spacing: 2px;
+}
+
+.app-subtitle {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  letter-spacing: 1px;
+}
+
+/* 顶栏右侧操作区 */
+.app-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* 主题切换 / 音效开关 */
+.theme-toggle,
+.icon-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 32px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.theme-toggle:hover,
+.icon-toggle:hover { color: var(--text); border-color: var(--border-strong); }
+
+.theme-toggle .swatch {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--accent);
+}
+
+/* 音效关闭时整体变暗 */
+.icon-toggle.muted { color: var(--text-3); opacity: .7; }
+
+/* ── Keyframes ── */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes popIn {
+  from { transform: scale(.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+/* ===================================================================
+   layout.css — 主容器、棋盘区、侧栏
+   简约化：1px 描边替代多层发光阴影，用间距标尺拉开留白。
+   =================================================================== */
+
+.main-container {
+  display: flex;
+  gap: var(--sp-5);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: var(--sp-5);
+  max-width: 1200px;
+  width: 100%;
+  animation: fadeIn .4s var(--ease);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.board-section {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.board-wrapper {
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  border: 1px solid var(--board-frame);
+  line-height: 0;
+}
+
+canvas { display: block; cursor: pointer; max-width: 100%; height: auto; }
+
+/* ── 侧栏 ── */
+.panel {
+  flex: 0 0 264px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  max-height: 620px;
+  overflow-y: auto;
+  padding-left: var(--sp-5);
+  border-left: 1px solid var(--border);
+}
+
+/* 细滚动条，避免默认样式打断简约感 */
+.panel::-webkit-scrollbar,
+.move-log-container::-webkit-scrollbar { width: 6px; }
+.panel::-webkit-scrollbar-thumb,
+.move-log-container::-webkit-scrollbar-thumb {
+  background: var(--border-strong); border-radius: 3px;
+}
+.panel::-webkit-scrollbar-track,
+.move-log-container::-webkit-scrollbar-track { background: transparent; }
+/* ===================================================================
+   components.css — 标签页、状态条、按钮、选择器、棋谱、吃子、联机、弹窗
+   简约化要点：
+     · 全部改用 1px 描边 + 扁平表面，删除 glow / 渐变
+     · 统一使用 --r-sm/md 圆角与 --sp-* 间距标尺
+     · 强调色只保留 --accent 一支，克制使用
+   =================================================================== */
+
+/* ── Game Tabs ── */
+.game-tabs {
+  display: flex;
+  gap: var(--sp-1);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: var(--sp-1);
+  margin-bottom: var(--sp-4);
+  width: 100%;
+  max-width: 1200px;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.tab-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.tab-btn:hover { color: var(--text); background: var(--surface-3); }
+.tab-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 500;
+}
+
+/* ── Status Bar ── */
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.status-dot {
+  width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+}
+.status-dot.red   { background: var(--piece-red); }
+.status-dot.black { background: #4a5a6a; }
+.status-dot.white { background: #fff; border: 1px solid var(--border-strong); }
+.status-dot.none  { background: transparent; border: 1px dashed var(--border-strong); }
+
+.status-text { font-size: var(--fs-md); font-weight: 500; color: var(--text); }
+
+.section-title {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-3);
+  letter-spacing: 1.5px;
+  margin-bottom: var(--sp-2);
+}
+
+/* ── Buttons ── */
+.btn-row { display: flex; gap: var(--sp-2); }
+
+.btn {
+  flex: 1;
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease),
+              border-color var(--dur) var(--ease);
+}
+.btn:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
+.btn:active { transform: scale(.985); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.btn.primary:hover { filter: brightness(1.06); }
+
+/* ── 分段选择器（难度 / 棋盘尺寸 / 联机模式共用） ── */
+.diff-group, .size-group, .mp-toggle {
+  display: flex;
+  gap: var(--sp-1);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: var(--sp-1);
+}
+
+.diff-btn, .size-btn, .mp-btn {
+  flex: 1;
+  padding: var(--sp-2) var(--sp-1);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.diff-btn:hover, .size-btn:hover, .mp-btn:hover { color: var(--text); background: var(--surface-3); }
+
+/* 联机对局中禁用：换难度 / 换棋盘尺寸会重开本地棋盘，破坏房间状态 */
+.diff-btn:disabled, .size-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+.diff-btn.active, .size-btn.active, .mp-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* ── Move Log ── */
+.move-log-container {
+  flex: 1;
+  min-height: 88px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.move-log-title {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  letter-spacing: 1.5px;
+  margin-bottom: var(--sp-2);
+}
+
+.move-log-list {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 3px var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.move-log-num   { color: var(--text-3); }
+.move-log-red   { color: var(--piece-red); }
+.move-log-black { color: var(--text-2); }
+
+.move-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-align: center;
+  line-height: 1.6;
+}
+
+/* ── Captured pieces ── */
+.captured-section { display: flex; flex-direction: column; gap: var(--sp-2); }
+
+.captured-group {
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+.captured-label {
+  display: flex; align-items: center; gap: var(--sp-2);
+  font-size: var(--fs-xs); color: var(--text-3); margin-bottom: var(--sp-2);
+}
+.captured-label .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.captured-label .dot.red-dot   { background: var(--piece-red); }
+.captured-label .dot.black-dot { background: #4a5a6a; }
+
+.captured-pieces { display: flex; flex-wrap: wrap; gap: var(--sp-1); min-height: 24px; align-items: center; }
+
+.captured-piece {
+  width: 26px; height: 26px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-piece);
+  font-size: var(--fs-md);
+  border-radius: 50%;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  animation: popIn .25s var(--ease);
+}
+.captured-piece.red-piece   { color: var(--piece-red); }
+.captured-piece.black-piece { color: #6b7f92; }
+
+/* 空占位（替代原先硬编码的 #666） */
+.empty-hint { font-size: var(--fs-xs); color: var(--text-3); }
+
+/* ── Review bar ── */
+.review-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.review-btn {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.review-btn:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.review-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+.review-pos {
+  flex: 1;
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.review-pos.active { color: var(--accent); }
+
+/* ── Pass button ── */
+.small-btn {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.small-btn:hover { color: var(--text); border-color: var(--border-strong); }
+
+/* ── Multiplayer ── */
+.mp-room-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.mp-input {
+  width: 100%;
+  padding: var(--sp-3);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  text-align: center;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+}
+.mp-input::placeholder { color: var(--text-3); letter-spacing: 1px; text-transform: none; }
+.mp-input:focus { outline: none; border-color: var(--accent); }
+
+.mp-room-code {
+  padding: var(--sp-3) 0;
+  text-align: center;
+  font-size: var(--fs-2xl);
+  font-weight: 500;
+  letter-spacing: 8px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-status { font-size: var(--fs-sm); color: var(--text-3); text-align: center; }
+.mp-status.waiting   { color: var(--warn); }
+.mp-status.connected { color: var(--success); }
+
+.mp-divider {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-align: center;
+}
+
+/* ── 对局计时 ── */
+.mp-clocks {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.mp-clock {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--sp-2);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+.mp-clock-label { font-size: var(--fs-xs); color: var(--text-3); }
+.mp-clock-time {
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+/* 轮到该方走棋时高亮 */
+.mp-clock.active { border-color: var(--accent); }
+.mp-clock.active .mp-clock-time { color: var(--accent); }
+/* 剩余不足 30 秒转红 */
+.mp-clock.low .mp-clock-time { color: var(--danger); }
+
+/* ── Captured section for Intl Chess ── */
+.captured-intl { display: flex; flex-wrap: wrap; gap: 3px; min-height: 20px; }
+.captured-intl span { font-size: var(--fs-lg); color: var(--text-2); }
+
+/* ── Promotion dialog ── */
+#overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .5);
+  z-index: 99;
+}
+
+#promotionDialog {
+  display: none;
+  position: fixed;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  padding: var(--sp-5);
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  z-index: 100;
+}
+#promotionDialog h3 {
+  margin-bottom: var(--sp-4);
+  text-align: center;
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  color: var(--text);
+}
+#promotionDialog .promo-options { display: flex; gap: var(--sp-2); justify-content: center; }
+#promotionDialog .promo-btn {
+  width: 48px; height: 48px;
+  font-size: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+#promotionDialog .promo-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+/* ===================================================================
+   responsive.css — 断点覆盖
+   ⚠️ 必须最后加载：本文件覆盖 layout/components 中的同名声明，
+   提前加载会被反向覆盖。
+   =================================================================== */
+
+@media (max-width: 900px) {
+  .main-container {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-5);
+    padding: var(--sp-4);
+  }
+
+  /* .board-section 默认 flex:1 1 auto，纵向排列下宽度会退化成
+     fit-content，而它的内容（canvas）宽度又由它自己决定 —— 循环依赖
+     会让 availableBoardSize() 量到偏小的不稳定值。显式撑满即打破循环。 */
+  .board-section { width: 100%; }
+
+  .panel {
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: none;
+    padding-left: 0;
+    padding-top: var(--sp-5);
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .app-header { flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
+  .app-title { font-size: 22px; }
+
+  .game-tabs { flex-wrap: wrap; }
+  .tab-btn { flex: 1 1 40%; }
+}
+
+/* ===================================================================
+   对话框 / 轻提示（core/dialog.js）与棋种加载态
+   =================================================================== */
+
+.dlg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: rgba(0, 0, 0, .5);
+}
+/* display:flex 会盖掉浏览器默认的 [hidden]，必须显式关掉 */
+.dlg-layer[hidden] { display: none; }
+
+.dlg-box {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+}
+
+.dlg-title { font-size: var(--fs-lg); font-weight: 500; color: var(--text); }
+
+.dlg-msg {
+  font-size: var(--fs-md);
+  color: var(--text-2);
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.dlg-actions { display: flex; gap: var(--sp-2); }
+.dlg-btn { flex: 1; }
+.dlg-btn:focus-visible,
+.btn:focus-visible,
+.tab-btn:focus-visible,
+.small-btn:focus-visible,
+.review-btn:focus-visible,
+.diff-btn:focus-visible,
+.size-btn:focus-visible,
+.mp-btn:focus-visible,
+.theme-toggle:focus-visible,
+.icon-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dlg-toasts {
+  position: fixed;
+  left: 50%;
+  bottom: var(--sp-5);
+  transform: translateX(-50%);
+  z-index: 210;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  pointer-events: none;
+}
+
+.dlg-toast {
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  transition: opacity .2s var(--ease), transform .2s var(--ease);
+}
+.dlg-toast.is-error { border-color: var(--danger); color: var(--danger); }
+.dlg-toast.is-out { opacity: 0; transform: translateY(6px); }
+
+/* 棋种脚本按需加载中：标签页暂不可点 */
+.tab-btn:disabled { opacity: .5; cursor: progress; }
+.tab-btn.is-loading { color: var(--accent); opacity: 1; }

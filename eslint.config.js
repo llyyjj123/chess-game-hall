@@ -7,7 +7,9 @@ const globals = require('globals');
 const SHARED_GLOBALS = [
   // core/framework.js
   'canvas', 'ctx', 'getBoardXY', 'getDPR', 'setupCanvas', 'availableBoardSize',
-  'themeColors', 'invalidateThemeCache',
+  'themeColors', 'invalidateThemeCache', 'ASSET_VERSION', 'assetUrl',
+  // core/dialog.js
+  'Dialog',
   // core/prefs.js
   'PREF_PREFIX', 'prefGet', 'prefSet', 'DIFF_LABELS', 'loadDifficulty', 'saveDifficulty',
   'diffButtonsHTML', 'GO_SIZES', 'loadBoardSize', 'saveBoardSize', 'sizeButtonsHTML',
@@ -25,6 +27,8 @@ const SHARED_GLOBALS = [
   'AISearch',
   // ai/engine.js
   'AIEngine',
+  // ai/worker.js
+  'registerWorkerGame',
   // net/multiplayer.js
   'multiplayerMode', 'mp', 'MultiplayerManager', 'getPlayerId', 'boardHash', 'fmtClock',
   'getMPPanelHTML', 'updateMPPanel', 'renderClocks', 'getMPSideLabel', 'setGameTurn',
