@@ -223,13 +223,33 @@ body {
 }
 
 .board-wrapper {
+  position: relative;
   border-radius: var(--r-sm);
   overflow: hidden;
   border: 1px solid var(--board-frame);
   line-height: 0;
 }
 
-canvas { display: block; cursor: pointer; max-width: 100%; height: auto; }
+/* touch-action: none —— 否则在棋盘上拖拽会被浏览器当成滚动 / 双击缩放，拖不动棋子 */
+canvas {
+  display: block;
+  cursor: pointer;
+  max-width: 100%;
+  height: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 拖拽浮层：与棋盘画布同尺寸的透明画布，只画跟随指针的棋子和目标格高亮 */
+.drag-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  pointer-events: none;
+}
 
 /* ── 侧栏 ── */
 .panel {
@@ -638,11 +658,14 @@ canvas { display: block; cursor: pointer; max-width: 100%; height: auto; }
    =================================================================== */
 
 @media (max-width: 900px) {
+  /* 小屏把外边距压到最小：棋盘每多 1px 宽度，棋子就大一圈 */
+  body { padding: var(--sp-2); }
+
   .main-container {
     flex-direction: column;
     align-items: stretch;
     gap: var(--sp-5);
-    padding: var(--sp-4);
+    padding: var(--sp-2);
   }
 
   /* .board-section 默认 flex:1 1 auto，纵向排列下宽度会退化成
@@ -752,3 +775,23 @@ canvas { display: block; cursor: pointer; max-width: 100%; height: auto; }
 /* 棋种脚本按需加载中：标签页暂不可点 */
 .tab-btn:disabled { opacity: .5; cursor: progress; }
 .tab-btn.is-loading { color: var(--accent); opacity: 1; }
+
+/* ── 网络状态条（core/net-status.js） ── */
+.net-banner {
+  position: sticky;
+  top: 0;
+  z-index: 150;
+  width: 100%;
+  max-width: 1200px;
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+.net-banner[hidden] { display: none; }
+.net-banner.is-warn { border-color: var(--warn); color: var(--warn); }
+.net-banner.is-ok { border-color: var(--success); color: var(--success); }

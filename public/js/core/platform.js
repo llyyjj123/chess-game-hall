@@ -265,9 +265,12 @@ function updateMoveLog(moveText) {
   }
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
+  // 四个棋种每手棋都会走到这里，正好作为「写恢复快照」的统一挂载点
+  if (typeof GameRecovery !== 'undefined') GameRecovery.save();
 }
 
 function clearMoveLog() {
   document.getElementById('moveLog').innerHTML = '';
+  if (typeof GameRecovery !== 'undefined') GameRecovery.clear();
 }
 

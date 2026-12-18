@@ -10,16 +10,35 @@
 const canvas = document.getElementById('boardCanvas');
 const ctx = canvas.getContext('2d');
 
-let getBoardXY; // function(row, col) => {x, y} — set by each game
+let getBoardXY = null; // function(row, col) => {x, y} — 由各棋种的 _calcSizes() 赋值
 
 // ── 静态资源版本号 ────────────────────────────────────────────────
 // 所有资源 URL 统一带 ?v=，配合服务端的 immutable 强缓存（见 server.js）。
 // 改动 public/ 下任何资源后递增此版本号即可让旧缓存失效。
 // 注意：ai/worker.js 里有一份同名常量（Worker 访问不到主线程全局），改这里要同步改那边。
-const ASSET_VERSION = '2.0.0';
+const ASSET_VERSION = '2.1.0';
 
 function assetUrl(path) {
   return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'v=' + ASSET_VERSION;
+}
+
+// ── 落点拾取 ─────────────────────────────────────────────────────
+// 统一用「最近交叉点 / 最近格心」判定，不设半径上限。
+// 原实现每个棋种各写一套循环，且带 0.48~0.6*cs 的半径阈值：
+// 格子正中心到四角的距离是 0.707*cs，落在阈值之外 → 点在格子中间完全没反应（死区）。
+// 现在整块棋盘任意位置都会吸附到最近的一格，小屏上有效点击区 = 整个格子。
+function pickNearest(mx, my, rows, cols) {
+  if (!getBoardXY) return null;
+  let br = -1, bc = -1, bd = Infinity;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const p = getBoardXY(r, c);
+      const dx = mx - p.x, dy = my - p.y;
+      const d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; br = r; bc = c; }
+    }
+  }
+  return br < 0 ? null : { row: br, col: bc, dist: Math.sqrt(bd) };
 }
 
 // ── 高清屏（DPR）适配 ────────────────────────────────────────────
@@ -46,7 +65,7 @@ function setupCanvas(logicalW, logicalH) {
 // 窄屏时 CSS 断点会把侧栏移到棋盘下方，容器自然变宽。
 function availableBoardSize(maxW, maxH) {
   const box = canvas.closest('.board-section');
-  let w = (box && box.clientWidth) ? box.clientWidth - 24 : window.innerWidth - 340;
+  let w = (box && box.clientWidth) ? box.clientWidth - 12 : window.innerWidth - 340;
   let h = window.innerHeight - 150;
   if (maxW) w = Math.min(w, maxW);
   if (maxH) h = Math.min(h, maxH);

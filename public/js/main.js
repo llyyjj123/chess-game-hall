@@ -13,8 +13,11 @@ document.getElementById('extraActions').addEventListener('click', (e) => {
   }
 });
 
-// 默认进入象棋
-requestAnimationFrame(() => switchGame('chinese-chess'));
+// 默认进入象棋；有未完成的单机对局快照时询问是否恢复
+requestAnimationFrame(async () => {
+  await switchGame('chinese-chess');
+  GameRecovery.offer();
+});
 
 console.log('🎮 棋类游戏大厅已就绪');
 console.log('   🏯 象棋 | ⚫ 五子棋 | ♟️ 国际象棋 | 🌿 围棋');

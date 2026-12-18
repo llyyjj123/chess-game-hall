@@ -74,7 +74,9 @@ class ChessGame {
 
   _calcSizes() {
     const avail = availableBoardSize(520, 580);
-    this.cellSize = Math.max(14, Math.floor(Math.min(avail.w / 8.5, avail.h / 8.5)));
+    this.rows = 8; this.cols = 8;
+    this.pointerMode = 'select';   // 先点棋子再点目标（也支持拖拽）
+    this.cellSize = Math.max(20, Math.floor(Math.min(avail.w / 8.5, avail.h / 8.5)));
     this.padX = Math.floor(this.cellSize * 0.5);
     this.padY = Math.floor(this.cellSize * 0.5);
     this.pieceR = Math.floor(this.cellSize * 0.42);
@@ -977,10 +979,9 @@ class ChessGame {
   handleClick(mx, my) {
     if (this.gameOver || this.aiThinking || this.promotionPending) return;
     if (this.multiplayer && this.currentTurn !== (this.mySide === 'white' ? IC_WHITE : IC_BLACK)) return;
-    const cs = this.cellSize, px = this.padX, py = this.padY;
-    const col = Math.round((mx - px - cs/2) / cs);
-    const row = Math.round((my - py - cs/2) / cs);
-    if (row < 0 || row >= 8 || col < 0 || col >= 8) return;
+    const hit = pickNearest(mx, my, this.rows, this.cols);
+    if (!hit) return;
+    const row = hit.row, col = hit.col;
 
     if (this.selectedPiece) {
       const match = this.validMoves.find(m => m.toRow === row && m.toCol === col);
@@ -1006,7 +1007,9 @@ class ChessGame {
 
       // Check for pawn promotion (human player only)
       const promoRow = piece.side === IC_WHITE ? 0 : 7;
-      if (piece.type === IC_PAWN && move.toRow === promoRow) {
+      // 升变：只有「兵走到升变线且着法里还没带升变字段」时才弹选择框。
+      // 恢复快照重放历史时 move.promotion 已经带了，不能再弹一次。
+      if (!move.promotion && piece.type === IC_PAWN && move.toRow === promoRow) {
         this.promotionPending = move;
         this._showPromotionDialog(piece.side, (promoType) => {
           move.promotion = promoType;
@@ -1027,6 +1030,7 @@ class ChessGame {
 
 // 音效：终局播胜负音，否则落子/吃子音，被将时追加提示音
   _soundAfterMove(captured, justMoved) {
+    if (this._restoring) return;   // 恢复快照重放历史时不播音效
     const r = this.gameResult || '';
     const mySide = this.multiplayer ? (this.mySide === 'white' ? IC_WHITE : IC_BLACK) : IC_WHITE;
     soundForMove({
@@ -1108,6 +1112,7 @@ class ChessGame {
   }
 
   _scheduleAI() {
+    if (this._restoring) return;   // 恢复快照重放历史时不触发 AI
     this.aiThinking = true;
     updateUI();
 
