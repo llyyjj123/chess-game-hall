@@ -2,7 +2,7 @@
 
 浏览器里玩的四合一棋类游戏 —— **中国象棋 · 五子棋 · 国际象棋 · 围棋**。
 
-单机人机对战 + 联机对战。原生 JavaScript，前端零框架零构建，AI 全部在浏览器本地运行。
+单机人机对战 + 联机对战 / 观战。原生 JavaScript，前端零框架零构建，AI 全部在浏览器本地运行。
 
 ![中国象棋 · 深色主题](docs/screenshots/xiangqi-dark.png)
 
@@ -16,6 +16,7 @@
 - [工程上的优点](#工程上的优点)
 - [技术上的几个巧思](#技术上的几个巧思)
 - [快速开始](#快速开始)
+- [开发与测试](#开发与测试)
 - [项目结构](#项目结构)
 - [四个游戏与 AI](#四个游戏与-ai)
 - [联机对战](#联机对战)
@@ -76,7 +77,7 @@
 
 ### 响应式
 
-手机 390px 下侧栏自动移到棋盘下方，棋盘吃满可用宽度；平板 768px 同理。
+≤640px（手机竖屏）侧栏改为底部抽屉，棋盘吃满可用宽度；641–900px 与 901–1200px 分别有平板与窄桌面断点。
 
 ![响应式](docs/screenshots/mobile.png)
 
@@ -86,9 +87,8 @@
 
 ![架构图](docs/architecture.svg)
 
-设计上的核心取向：**把尽可能多的逻辑放在客户端**，服务端只做它必须做的事（托管、牵线、校验）。
-
-好处是单机模式完全不需要后端，一个静态服务器就能玩；联机模式也只需要一个很薄的服务端。
+设计上的核心取向：**单机模式的规则、AI、渲染全部在浏览器完成**，一个静态服务器就能托管；
+联机模式启动 Node 服务端，负责房间与时钟、观战、断线 / 刷新重连，并通过无头 `vm` 复用前端四棋种规则代码构成**权威规则引擎**，逐手校验走法合法性并判定终局与胜方；双端局面指纹比对保留作为 L2 兜底。
 
 ---
 
@@ -108,7 +108,7 @@
 |---|---|---|
 | 平台层（core / ai / net / main + 合并后的 `app.css`） | 16 个 | 约 33 KB |
 | 棋种脚本（四个，合计约 190 KB） | 切到哪个才注入哪个 | 象棋 15 KB / 五子棋 10 KB / 国象 20 KB / 围棋 12 KB |
-| socket.io 客户端（156 KB） | 点「创建 / 加入房间」才注入 | 约 37 KB |
+| socket.io 客户端（156 KB） | 点「创建 / 加入 / 观战」才注入 | 约 37 KB |
 
 资源 URL 统一带 `?v=`，服务端下发 `immutable` 强缓存，二次访问不再发协商请求。
 
@@ -176,27 +176,26 @@ function setupCanvas(logicalW, logicalH) {
 
 ## 技术上的几个巧思
 
-### 1. 双端局面指纹比对 —— 用很低的成本发现作弊
+### 1. 服务端权威规则引擎 —— 规则只写一份，前后端共用
 
-联机防作弊的彻底方案是「服务端跑完整规则引擎」，但那等于把四个游戏的规则重写一遍，成本极高。
+彻底的联机防作弊要靠服务端校验走法；常规做法是把四个游戏的规则在服务端重写一遍，
+不仅工作量大，还会出现前后端规则不一致的隐患。
 
-这里换了个思路：**每步走子后，两端各自计算棋盘哈希并上报，服务端比对**。
+这里用 Node 的 `vm` 把前端四棋种规则脚本原样加载进无头沙箱（DOM / Canvas 用轻量桩屏蔽渲染），
+每个房间持有一个无头对局实例，**规则代码只有一份**：
 
 ```js
-socket.on('state-hash', ({ roomId, seq, hash }) => {
-  const room = rooms.get(roomId);
-  if (!room || seq !== room.seq) return;
-  if (!room.hashes) room.hashes = {};
-  room.hashes[memberOf(room, socket.id)] = hash;
-  if (room.hashes.host && room.hashes.joiner && room.hashes.host !== room.hashes.joiner) {
-    room.status = 'finished';
-    io.to(roomId).emit('state-mismatch', { seq });     // 有人篡改或失步
-  }
-});
+const sandbox = { /* Math / Date / localStorage / DOM 桩 */ };
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(gameFile, 'utf8'), sandbox);
+
+const prep = room.rules.prepareMove(mySide, moveData);   // 服务端校验走法合法性
+if (!prep.ok) return socket.emit('move-rejected', { reason: prep.reason, /* ... */ });
+room.rules.commit(prep);                                 // 服务端落子并判定终局 / 胜方
 ```
 
-客户端改了棋盘却想让服务端放行，就必须同时伪造哈希 —— 但对手是诚实的，两边的哈希必然对不上。
-**几十行代码，挡住了改一行 JS 就能作弊的路子。**
+非法走法在写入 `room.moves` / 推进 `seq` 之前就被拒绝；将死、连五、双停着点目、超时等终局由服务端判定。
+客户端仍保留双端局面指纹比对作为 L2 兜底：每步走子后两端各自上报棋盘哈希，不一致即判定篡改或失步并终止对局。
 
 ### 2. 外向扫描的将军判定 —— 实测 3.55× 提速
 
@@ -252,10 +251,11 @@ _quiesce(b, alpha, beta, isMax, side, deadline, qdepth) {
 }
 ```
 
-### 4. 断线重连的宽限期
+### 4. 断线重连的宽限期 + 刷新恢复
 
 原实现在 `disconnect` 时**立即销毁房间**，网络抖一下整局就没了。
-现在保留 30 秒宽限期，玩家凭 `roomId + playerId` 恢复席位（**错误的 playerId 无法顶替**）：
+现在对局中双方与等待中的房主都保留 `RECONNECT_MS`（默认 30 秒，可用环境变量配置）宽限期，
+玩家凭 `roomId + playerId` 恢复席位（**错误的 playerId 无法顶替**）；断线时若轮到断线方还会暂停计时：
 
 ```js
 room.disconnected = who;
@@ -263,24 +263,27 @@ socket.to(roomId).emit('opponent-offline', { graceMs: RECONNECT_MS });
 room.graceTimer = setTimeout(() => { /* 超时才销毁并通知对手 */ }, RECONNECT_MS);
 ```
 
-### 5. 复盘浏览 —— 不改渲染代码
+浏览器端还会把联机会话摘要（房间号 / 棋种 / 己方 / 棋盘尺寸）写入 `localStorage`：
+刷新页面后在宽限期内自动以 `seq=0` 调用 `rejoin-room` 拉取全量着法，从空盘重放到最新局面并恢复计时与落子权。
 
-渲染函数到处都是 `this.board`，要支持复盘最直觉的做法是给每个渲染函数加个「用哪张棋盘」的参数，
-改动面很大。
+### 5. 复盘浏览 —— 按着法倒推，不保存整盘快照
 
-这里的做法是：进入复盘时把实时局面**存起来**，然后临时把 `this.board` 指向历史快照，
-渲染完再换回来。渲染代码一行没动：
+早期实现给 `moveHistory` 每手保存一份整盘 `boardBefore` 快照，长局内存占用随手数线性增长。
+现在 `moveHistory` 只记录着法及倒推必需的最小信息（吃子 / 升变前棋子 / 易位权与过路兵 / 围棋被提子与劫点等），
+复盘与悔棋都从实时盘面逐手倒推：
 
 ```js
 setReviewPly(k) {
-  this.board = (k < this.moveHistory.length && this.moveHistory[k].boardBefore)
-    ? this.moveHistory[k].boardBefore
-    : this._reviewLive.board;
+  if (!this._reviewLive) return;
+  this._reviewPly = Math.max(0, Math.min(k, this.moveHistory.length));
+  this.board = this._boardAt(this._reviewPly);   // 从 _reviewLive.board 倒推 k 手
   this.render();
 }
 ```
 
-配套地，五子棋和围棋的 `moveHistory` 原本不存局面快照，也补上了 `boardBefore`。
+渲染代码仍然只认 `this.board`，不用改动。观战者同样可进入复盘：复盘期间到达的实时着法先挂起，
+回到「实时」或翻到末尾时一次性补放。象棋 / 国象的重复局面检测另改用 64 位 Zobrist 哈希
+（`lo` / `hi` 两个 32 位整数），不再每步拼接整盘字符串。
 
 ### 6. 静态根隔离
 
@@ -317,7 +320,17 @@ npm start
 > 端口可通过环境变量覆盖：`PORT=8080 npm start`
 >
 > **单机对战不依赖后端** —— 用任意静态服务器托管 `public/` 目录即可；
-> 只有联机对战需要运行 `server.js`。
+> 只有联机对战需要运行 `server.js` 与 `rules-engine.js`。
+
+---
+
+## 开发与测试
+
+```bash
+npm test         # Node 内置测试运行器：90 条用例，覆盖规则 / AI / 复盘悔棋 /
+                 # 棋谱导入导出 / 权威规则引擎 / 联机协议（含观战与刷新恢复）
+npm run lint     # ESLint
+```
 
 ---
 
@@ -327,6 +340,7 @@ npm start
 .
 ├── server.js                 后端入口：静态托管 + Socket.IO 房间/校验/计时/观战
 ├── rules-engine.js           服务端权威规则引擎（无头 vm 复用四棋种规则代码）
+├── tests/                    Node 内置测试：规则 / AI / 复盘悔棋 / 棋谱 / 权威引擎 / 联机协议
 ├── package.json
 ├── docs/                     README 用的截图与架构图
 └── public/                   ← 静态资源根目录（唯一对外暴露的部分）
@@ -335,7 +349,7 @@ npm start
     ├── css/
     │   └── app.css           样式合集：tokens → base → layout → components → responsive
     └── js/
-        ├── main.js           入口：启动默认棋种
+        ├── main.js           入口：分享链接载入 / 联机刷新恢复 / 启动默认棋种
         ├── core/
         │   ├── framework.js  画布、DPR 适配、棋盘尺寸、主题取色、资源版本号
         │   ├── prefs.js      偏好持久化（难度 / 棋盘尺寸 / 音效）
@@ -345,7 +359,7 @@ npm start
         │   ├── dialog.js     应用内对话框与轻提示（替代原生 alert / confirm）
         │   ├── platform.js   游戏注册表、棋种按需加载、侧栏渲染
         │   ├── events.js     全局事件绑定、复盘浏览
-        │   ├── pointer.js    棋盘输入层：pointer events、点选与拖拽落子、落子确认、键盘光标
+        │   ├── pointer.js    棋盘输入层：pointer events、点选与拖拽落子、落子确认、键盘光标、触控放大镜
         │   ├── assist.js     落点提示 / 落子确认 / 计时开关、规则速查、新手引导
         │   ├── clock.js      单机对局计时（双方累计用时）
         │   ├── a11y.js       高对比度模式切换
@@ -357,7 +371,7 @@ npm start
         │   ├── engine.js     Worker 调度
         │   └── worker.js     搜索线程（棋种脚本按需 importScripts）
         ├── net/
-        │   └── multiplayer.js  房间、走子、重连、计时（socket.io 客户端按需加载）
+        │   └── multiplayer.js  房间、走子、重连 / 刷新恢复、观战、计时（socket.io 客户端按需加载）
         └── games/            ← 首屏不加载，切到哪个棋种才注入哪个
             ├── chinese-chess.js
             ├── gomoku.js
@@ -369,7 +383,7 @@ npm start
 
 - 首屏只加载平台层（`core/*`、`ai/search.js`、`ai/engine.js`、`net/*`、`main.js`），
   四个棋种脚本由 `platform.js` 的 `loadGameScript()` 按需注入，脚本末尾自行 `registerGame()`；
-  socket.io 客户端（156KB）只在点「创建 / 加入房间」时才注入
+  socket.io 客户端（156KB）只在点「创建 / 加入 / 观战」时才注入
 - 前端脚本用 `<script defer>` 按序加载，共享全局作用域，**顺序有依赖，不要随意调换**
 - `css/app.css` 是合并后的单文件，内部顺序为 tokens → base → layout → components → responsive，
   **responsive 段必须保持在最后** —— 它覆盖前面各段的同名声明，提前会反向覆盖，移动端直接破版
@@ -384,9 +398,9 @@ npm start
 | 游戏 | 规则完整度 | AI 策略 | 难度档位 |
 |---|---|---|---|
 | 中国象棋 | 走法 / 将军 / 将死 / 困毙 / **长将判负** / **60 回合自然限着** / 三次重复局面判和 / 将帅照面 | minimax + α-β + 子力与位置评估 + 静态搜索 | 简单 / 中等 / 困难 / 大师 |
-| 五子棋 | 五连判胜（自由规则，**无禁手**） | 威胁评分 + 候选点筛选 + 开局库 + minimax | 简单 / 中等 / 困难 / 大师 |
+| 五子棋 | 五连判胜（自由规则，**无禁手**） | 威胁评分 + 候选点筛选 + 开局库 + VCF 连续冲四 + minimax | 简单 / 中等 / 困难 / 大师 |
 | 国际象棋 | 走法 / **易位**（含穿越将军校验）/ **吃过路兵** / **升变** / 将杀 / 逼和 | minimax + α-β + 子力与位置评估 + 静态搜索 | 简单 / 中等 / 困难 / 大师 |
-| 围棋 | **打劫** / 禁自杀 / 双停着终局 / 数子计分（白贴 6.5 目） | 启发式评分 + 2 步前瞻 | 简单 / 中等 / 困难 / 大师 |
+| 围棋 | **打劫** / 禁自杀 / 双停着终局 / 数子计分（白贴 6.5 目） | 静态启发 + 极小极大前瞻（困难 / 大师） | 简单 / 中等 / 困难 / 大师 |
 
 ### 各档位的具体策略
 
@@ -399,11 +413,13 @@ npm start
 | 困难 | 3 层 α-β 搜索，取排序后前 30 个候选着法 |
 | 大师 | 迭代加深至 6 层，3 秒时间预算；候选集随深度逐步放开（20/25 → 30/40 → 全部） |
 
-**五子棋**先做战术检查（立即取胜 → 阻挡对手五连 → 阻挡活四 → 形成活四），再进入迭代加深搜索。
-各档位时间预算 200 / 500 / 1200 / 3000 毫秒，候选着法数 6 / 10 / 12 / 16。
+**五子棋**先做战术检查（立即取胜 → 阻挡对手五连 → 阻挡活四 → 形成活四），大师档再额外用
+VCF 连续冲四找杀与破杀，随后进入迭代加深搜索。各档位时间预算 200 / 500 / 1200 / 3000 毫秒，
+候选着法数 6 / 10 / 12 / 16，最大深度 2 / 3 / 5 / 8；简单档按概率漏防以体现差距。
 
-**围棋**为启发式评估：统计每个候选点的气、连接、影响力与被提风险。难度越高搜索半径越大
-（1 / 2 / 3），随机扰动越小。
+**围棋**先按静态启发（气、连接、提子收益、势力）收窄候选，再用极小极大前瞻：
+简单档从靠前 40% 随机选点，中等档取静态最高分，困难 / 大师档取前 10 个候选做迭代加深
+（最高 4 层，时间预算 1.2 / 3 秒）。
 
 ---
 
@@ -414,24 +430,29 @@ npm start
 3. 另一方输入房间码点「加入房间」
 4. 对局自动开始，双方各显示自己的剩余时间
 
-### 服务端三重校验
+### 服务端校验流程
 
 ```js
 const who = memberOf(room, socket.id);      // ① 必须是房间成员
 if (!who) return;
-if (room[who].side !== room.turn) {         // ② 必须轮到自己走
-  socket.emit('move-rejected', { reason: 'not-your-turn' }); return;
+if (mySide !== room.turn) {                 // ② 必须轮到自己走
+  socket.emit('move-rejected', { reason: 'not-your-turn', /* ... */ }); return;
 }
 if (seq !== room.seq + 1) {                 // ③ 序号必须连续（防重放 / 跳号）
-  socket.emit('move-rejected', { reason: 'bad-seq' }); return;
+  socket.emit('move-rejected', { reason: 'bad-seq', /* ... */ }); return;
 }
+const prep = room.rules.prepareMove(mySide, moveData);   // ④ 权威规则引擎校验走法合法性
+if (!prep.ok) {
+  socket.emit('move-rejected', { reason: prep.reason, /* ... */ }); return;
+}
+room.rules.commit(prep);                    // 服务端落子并判定终局 / 胜方
 ```
 
 ### 其他联机能力
 
 | 能力 | 说明 |
 |---|---|
-| 走子校验 | 成员 / 回合 / 序号三重校验 + **服务端规则引擎校验走法合法性**，被拒时返回具体原因 |
+| 走子校验 | 成员 / 回合 / 序号 + **权威规则引擎逐手校验走法合法性**，被拒时返回具体原因 |
 | 权威规则引擎 | `rules-engine.js` 在无头 vm 沙箱里复用前端四棋种规则代码，由服务端判定终局与胜方 |
 | 局面指纹比对 | 两端哈希不一致即判定篡改或失步，终止对局 |
 | 观战模式 | `spectate-room` 只读第三人：中途加入回放已有着法，实时接收走子 / 停着 / 计时，支持观战复盘；单房间观战人数上限可配（默认 10） |
@@ -529,7 +550,9 @@ pm2 restart chess-game-hall
 
 > ⚠️ **客户端与服务端必须同时更新。** 走子消息包含 `seq` 字段且服务端会校验连续性，
 > 若只更新服务端，浏览器里缓存的旧版 JS 发出的消息会被判 `bad-seq` 拒绝，联机将不可用。
-> 更新后请让所有客户端强制刷新一次（`Ctrl+F5`）。
+> 服务端还依赖仓库根目录的 `rules-engine.js`（`Dockerfile` 已同步 `COPY`），手工上传部署时
+> 必须把 `server.js`、`rules-engine.js` 与 `public/` 一起更新，漏传 `rules-engine.js` 会导致启动失败。
+> 更新后请让所有客户端刷新一次（资源版本号变化后新请求自动切换，必要时 `Ctrl+F5`）。
 
 ---
 
@@ -542,7 +565,7 @@ pm2 restart chess-game-hall
 | 音效 | Web Audio API 实时合成 |
 | 字体 | 纯本地字体栈：标题楷体 / 界面系统 UI 字体（不再依赖 Google Fonts） |
 
-浏览器要求：支持 Canvas 2D、CSS 自定义属性、ES2018。现代 Chrome / Edge / Firefox / Safari 均可。
+浏览器要求：支持 Canvas 2D、CSS 自定义属性、ES2020（可选链等语法）。现代 Chrome / Edge / Firefox / Safari 均可。
 
 ---
 
