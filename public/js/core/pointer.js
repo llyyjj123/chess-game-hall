@@ -1,12 +1,13 @@
 /* ===============================================================
    js/core/pointer.js
-   棋盘输入层 · pointer events 统一鼠标 / 触摸 / 手写笔
+   棋盘输入层 · pointer events 统一鼠标 / 触摸 / 手写笔，外加键盘操作
    - select 模式（象棋 / 国象）：按下即响应（选中或落子），拖拽时松手再落一次
    - place  模式（五子棋 / 围棋）：松手才落子，拖拽与点击走同一条路径
    - 拖拽超过阈值后在浮层画布上画「跟随指针的半透明棋子 + 吸附目标格高亮」，
      触摸拖拽时目标点整体上移 0.6 格，避免手指挡住目标格
    - 落子确认（小屏防误触）：会真正改变局面的那一下先只预览，
      点「确认落子」或再点一次同一格才落子；拖拽视为有意操作，不走确认
+   - 键盘操作：棋盘聚焦后方向键移光标、回车 / 空格选中或落子、Esc 收起光标
    浮层是盖在棋盘画布上的同尺寸透明画布，不改动各棋种自己的 render()。
    =============================================================== */
 
@@ -16,6 +17,8 @@ const BoardInput = (() => {
 
   let st = null;        // 当前手势
   let pending = null;   // 等待二次确认的落点 { row, col, x, y }
+  const cursor = { row: 0, col: 0, visible: false };   // 键盘光标
+  let keyboardMode = false;   // 最近一次输入是不是键盘（决定聚焦时是否显示光标）
 
   function boardPoint(e) {
     const rect = canvas.getBoundingClientRect();
@@ -113,6 +116,33 @@ const BoardInput = (() => {
     });
   }
 
+  function drawCursor() {
+    const g = activeGame;
+    if (!g || !cursor.visible || !g.rows) return;
+    cursor.row = Math.max(0, Math.min(cursor.row, g.rows - 1));
+    cursor.col = Math.max(0, Math.min(cursor.col, g.cols - 1));
+    withOverlay((c, sx, sy, r, T) => {
+      const p = getBoardXY(cursor.row, cursor.col);
+      c.strokeStyle = T.accent;
+      c.lineWidth = 3;
+      if ((g.pointerMode || 'select') === 'place') {
+        c.beginPath();
+        c.arc(p.x * sx, p.y * sy, r + 5, 0, Math.PI * 2);
+        c.stroke();
+      } else {
+        const cs = (g.cellSize || 32) * sx;
+        c.strokeRect(p.x * sx - cs / 2 + 2, p.y * sy - cs / 2 + 2, cs - 4, cs - 4);
+      }
+    });
+  }
+
+  // 按优先级重画浮层：确认预览 > 键盘光标；都没有就清空
+  function redraw() {
+    clearOverlay();
+    if (pending) { drawPending(pending); return; }
+    if (cursor.visible) drawCursor();
+  }
+
   /* ── 落子确认 ── */
   function confirmMode() {
     const v = prefGet('confirm:move', 'auto');
@@ -144,15 +174,15 @@ const BoardInput = (() => {
     const hit = pickNearest(pt.x, pt.y, activeGame.rows, activeGame.cols);
     if (!hit) return;
     pending = { row: hit.row, col: hit.col, x: pt.x, y: pt.y };
-    drawPending(hit);
     showBar(true);
+    redraw();
   }
 
   function clearPending() {
     if (!pending) return;
     pending = null;
-    clearOverlay();
     showBar(false);
+    redraw();
   }
 
   // 统一的「把一次输入变成局面变化」入口
@@ -162,21 +192,26 @@ const BoardInput = (() => {
     if (!isDrag && confirmMode() && wouldMove(g, pt)) {
       if (samePending(pt)) {          // 第二次点同一格 → 真正落子
         const p = pending;
-        clearPending();
+        pending = null;
+        showBar(false);
         g.handleClick(p.x, p.y);
+        redraw();
         return;
       }
       setPending(pt);                 // 第一次点 → 只预览，等确认
       return;
     }
-    clearPending();
+    if (pending) { pending = null; showBar(false); }
     g.handleClick(pt.x, pt.y);
+    redraw();
   }
 
-  /* ── 手势 ── */
+  /* ── 指针手势 ── */
   function onDown(e) {
     if (!activeGame) return;
     if (e.button !== undefined && e.button > 0) return;   // 只响应主键
+    keyboardMode = false;
+    if (cursor.visible) cursor.visible = false;
     if (blocked()) { clearPending(); return; }
     const pt = boardPoint(e);
     st = {
@@ -228,6 +263,69 @@ const BoardInput = (() => {
   canvas.addEventListener('pointercancel', onCancel);
   canvas.addEventListener('lostpointercapture', onCancel);
 
+  /* ── 键盘操作 ── */
+  const KEY_DIRS = {
+    ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
+  };
+
+  function resetCursor() {
+    const g = activeGame;
+    if (!g || !g.rows) return;
+    cursor.row = Math.floor(g.rows / 2);
+    cursor.col = Math.floor((g.cols || g.rows) / 2);
+  }
+
+  function onKeyDown(e) {
+    const g = activeGame;
+    if (!g || !g.rows) return;
+    if (document.querySelector('.dlg-layer:not([hidden])')) return;   // 弹层打开时不响应
+    if (e.key === 'Escape') {
+      if (cursor.visible) {
+        e.preventDefault();
+        e.stopPropagation();
+        cursor.visible = false;
+        redraw();
+      }
+      return;
+    }
+    const dir = KEY_DIRS[e.key];
+    if (dir) {
+      e.preventDefault();
+      e.stopPropagation();   // 别让 document 上的「← / → 复盘翻页」也响应
+      cursor.visible = true;
+      cursor.row = Math.max(0, Math.min(g.rows - 1, cursor.row + dir[0]));
+      cursor.col = Math.max(0, Math.min(g.cols - 1, cursor.col + dir[1]));
+      redraw();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!cursor.visible) { cursor.visible = true; redraw(); return; }
+      if (blocked()) return;
+      const p = getBoardXY(cursor.row, cursor.col);
+      if (!p) return;
+      // 键盘回车视为明确操作，不走「落子确认」
+      if (pending) { pending = null; showBar(false); }
+      g.handleClick(p.x, p.y);
+      redraw();
+    }
+  }
+
+  canvas.addEventListener('keydown', onKeyDown);
+  canvas.addEventListener('focus', () => {
+    if (!keyboardMode) return;
+    cursor.visible = true;
+    redraw();
+  });
+  canvas.addEventListener('blur', () => {
+    if (!cursor.visible) return;
+    cursor.visible = false;
+    redraw();
+  });
+  document.addEventListener('keydown', () => { keyboardMode = true; }, true);
+  canvas.addEventListener('pointerdown', () => { keyboardMode = false; }, true);
+
   // 确认条按钮
   const okBtn = document.getElementById('btnConfirmOk');
   const cancelBtn = document.getElementById('btnConfirmCancel');
@@ -235,9 +333,11 @@ const BoardInput = (() => {
     okBtn.addEventListener('click', () => {
       if (!pending || !activeGame || !activeGame.handleClick) return;
       const p = pending;
-      clearPending();
-      if (blocked()) return;
+      pending = null;
+      showBar(false);
+      if (blocked()) { redraw(); return; }
       activeGame.handleClick(p.x, p.y);
+      redraw();
     });
   }
   if (cancelBtn) cancelBtn.addEventListener('click', clearPending);
@@ -245,6 +345,13 @@ const BoardInput = (() => {
   return {
     get dragging() { return !!(st && st.moved); },
     get pending() { return !!pending; },
-    reset() { st = null; clearPending(); },
+    reset() {
+      st = null;
+      pending = null;
+      cursor.visible = false;
+      showBar(false);
+      resetCursor();
+      clearOverlay();
+    },
   };
 })();

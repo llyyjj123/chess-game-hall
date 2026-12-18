@@ -480,6 +480,7 @@ function updateMPPanel() {
       const val = document.getElementById('mpJoinInput').value.trim();
       if (val) mp.joinRoom(val, activeGameId);
     };
+    renderClocks();   // 离开房间后把棋盘上方的联机计时钟收起来
     return;
   }
 
@@ -496,10 +497,6 @@ function updateMPPanel() {
   rp.innerHTML = `
     <div class="mp-room-code">${mp.roomId}</div>
     <div class="mp-status ${statusCls}">${statusText}</div>
-    <div class="mp-clocks" id="mpClocks" style="display:none;">
-      <div class="mp-clock" id="mpClockMine"><span class="mp-clock-label">我方</span><span class="mp-clock-time">--:--</span></div>
-      <div class="mp-clock" id="mpClockOpp"><span class="mp-clock-label">对手</span><span class="mp-clock-time">--:--</span></div>
-    </div>
     <button class="btn" id="mpLeaveBtn" style="width:100%">离开房间</button>`;
   document.getElementById('mpLeaveBtn').onclick = () => {
     mp.leaveRoom();
