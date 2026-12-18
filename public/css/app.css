@@ -623,6 +623,43 @@ canvas:focus-visible {
 /* 空占位（替代原先硬编码的 #666） */
 .empty-hint { font-size: var(--fs-xs); color: var(--text-3); }
 
+/* 吃子区底部的子力差（第 6 批补充） */
+.material-diff {
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  padding: var(--sp-1) 0;
+  letter-spacing: .5px;
+}
+
+/* 小屏触控提示（真实触屏设备才显示，可关闭） */
+.touch-hint {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.touch-hint[hidden] { display: none; }
+.touch-hint-close {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.touch-hint-close:hover { color: var(--text); border-color: var(--border-strong); }
+@media (max-width: 640px) {
+  html[data-touch="1"] .touch-hint:not([hidden]) { display: flex; }
+}
+
 /* ── Review bar ── */
 .review-bar {
   display: flex;
@@ -981,13 +1018,15 @@ canvas:focus-visible {
   background: var(--accent-soft);
 }
 
-.confirm-bar,
 .guide-card {
   position: absolute;
   left: 50%;
+  top: var(--sp-3);
   transform: translateX(-50%);
   z-index: 20;
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--sp-2);
   max-width: calc(100% - var(--sp-4));
   padding: var(--sp-2) var(--sp-3);
@@ -996,12 +1035,23 @@ canvas:focus-visible {
   border-radius: var(--r-md);
   box-shadow: 0 4px 16px rgba(0, 0, 0, .28);
 }
-.confirm-bar { bottom: var(--sp-3); align-items: center; }
-.confirm-bar[hidden],
 .guide-card[hidden] { display: none; }
-.confirm-bar .btn { flex: 0 0 auto; padding: var(--sp-2) var(--sp-4); }
 
-.guide-card { top: var(--sp-3); flex-direction: column; align-items: stretch; }
+/* 落子确认条：位于棋盘下方，不再绝对定位遮挡棋盘底部格子 */
+.confirm-bar {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .28);
+}
+.confirm-bar[hidden] { display: none; }
+.confirm-bar .btn { flex: 0 0 auto; padding: var(--sp-2) var(--sp-4); }
 .guide-step { font-size: var(--fs-sm); color: var(--text); text-align: center; }
 .guide-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
 

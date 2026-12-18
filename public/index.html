@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>棋类游戏大厅</title>
-<link rel="icon" href="favicon.svg?v=2.4.0" type="image/svg+xml">
-<script src="js/core/theme-init.js?v=2.4.0"></script>
-<link rel="stylesheet" href="css/app.css?v=2.4.0">
+<link rel="icon" href="favicon.svg?v=2.6.0" type="image/svg+xml">
+<script src="js/core/theme-init.js?v=2.6.0"></script>
+<link rel="stylesheet" href="css/app.css?v=2.6.0">
 </head>
 <body>
 
@@ -68,11 +68,6 @@
         <canvas id="boardCanvas" role="application" tabindex="0" aria-label="棋盘：方向键移动光标，回车或空格选中 / 落子"></canvas>
         <canvas id="dragLayer" class="drag-layer" aria-hidden="true"></canvas>
       </div>
-      <!-- 小屏防误触：第一次点只预览目标格，点「确认落子」或再点一次同一格才真正落子 -->
-      <div class="confirm-bar" id="confirmBar" hidden>
-        <button class="btn primary" id="btnConfirmOk" type="button">确认落子</button>
-        <button class="btn" id="btnConfirmCancel" type="button">取消</button>
-      </div>
       <!-- 首次进入的三步轻引导 -->
       <div class="guide-card" id="guideCard" role="status" aria-live="polite" hidden>
         <div class="guide-step" id="guideStep"></div>
@@ -81,6 +76,16 @@
           <button class="small-btn" id="guideNext" type="button">下一步</button>
         </div>
       </div>
+    </div>
+    <!-- 小屏防误触：放在棋盘下方，避免遮挡底部格子；第一次点只预览，确认后才落子 -->
+    <div class="confirm-bar" id="confirmBar" hidden>
+      <button class="btn primary" id="btnConfirmOk" type="button">确认落子</button>
+      <button class="btn" id="btnConfirmCancel" type="button">取消</button>
+    </div>
+    <!-- 真触屏小屏设备提示：按住拖动可看放大镜（可关闭，记住偏好） -->
+    <div class="touch-hint" id="touchHint">
+      <span>按住棋盘拖动可查看放大镜，松手落子</span>
+      <button class="touch-hint-close" id="touchHintClose" type="button">知道了</button>
     </div>
   </div>
 
@@ -140,25 +145,25 @@
 <!-- 首屏只加载平台层。棋种脚本由 core/platform.js 的 loadGameScript() 按需注入，
      socket.io 客户端由 net/multiplayer.js 在进入联机模式时注入，都不在首屏请求里。
      资源 URL 统一带 ?v=，配合服务端 immutable 强缓存；改资源后递增 framework.js 里的 ASSET_VERSION。 -->
-<script defer src="js/core/framework.js?v=2.4.0"></script>
-<script defer src="js/core/prefs.js?v=2.4.0"></script>
-<script defer src="js/core/sound.js?v=2.4.0"></script>
-<script defer src="js/core/anim.js?v=2.4.0"></script>
-<script defer src="js/core/dialog.js?v=2.4.0"></script>
-<script defer src="js/core/platform.js?v=2.4.0"></script>
-<script defer src="js/core/events.js?v=2.4.0"></script>
-<script defer src="js/core/pointer.js?v=2.4.0"></script>
-<script defer src="js/core/assist.js?v=2.4.0"></script>
-<script defer src="js/core/clock.js?v=2.4.0"></script>
-<script defer src="js/core/recover.js?v=2.4.0"></script>
-<script defer src="js/core/record.js?v=2.4.0"></script>
-<script defer src="js/core/net-status.js?v=2.4.0"></script>
-<script defer src="js/core/a11y.js?v=2.4.0"></script>
-<script defer src="js/core/theme.js?v=2.4.0"></script>
-<script defer src="js/ai/search.js?v=2.4.0"></script>
-<script defer src="js/ai/engine.js?v=2.4.0"></script>
-<script defer src="js/net/multiplayer.js?v=2.4.0"></script>
-<script defer src="js/main.js?v=2.4.0"></script>
+<script defer src="js/core/framework.js?v=2.6.0"></script>
+<script defer src="js/core/prefs.js?v=2.6.0"></script>
+<script defer src="js/core/sound.js?v=2.6.0"></script>
+<script defer src="js/core/anim.js?v=2.6.0"></script>
+<script defer src="js/core/dialog.js?v=2.6.0"></script>
+<script defer src="js/core/platform.js?v=2.6.0"></script>
+<script defer src="js/core/events.js?v=2.6.0"></script>
+<script defer src="js/core/pointer.js?v=2.6.0"></script>
+<script defer src="js/core/assist.js?v=2.6.0"></script>
+<script defer src="js/core/clock.js?v=2.6.0"></script>
+<script defer src="js/core/recover.js?v=2.6.0"></script>
+<script defer src="js/core/record.js?v=2.6.0"></script>
+<script defer src="js/core/net-status.js?v=2.6.0"></script>
+<script defer src="js/core/a11y.js?v=2.6.0"></script>
+<script defer src="js/core/theme.js?v=2.6.0"></script>
+<script defer src="js/ai/search.js?v=2.6.0"></script>
+<script defer src="js/ai/engine.js?v=2.6.0"></script>
+<script defer src="js/net/multiplayer.js?v=2.6.0"></script>
+<script defer src="js/main.js?v=2.6.0"></script>
 
 </body>
 </html>

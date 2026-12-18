@@ -24,13 +24,22 @@ const NetStatus = (() => {
 
   const OFFLINE_TEXT = '网络已断开，对局状态已保存在本地';
 
-  window.addEventListener('offline', () => show(OFFLINE_TEXT, 'warn'));
+  // 联机与单机的离线语义不同：联机是重连并由服务端重放，单机才靠本地快照
+  function offlineText() {
+    if (typeof mp !== 'undefined' && mp) {
+      if (mp.spectating) return '网络已断开，正在重连观战…';
+      if (mp.roomId) return '网络已断开，正在尝试重连…（对局保存在服务器）';
+    }
+    return OFFLINE_TEXT;
+  }
+
+  window.addEventListener('offline', () => show(offlineText(), 'warn'));
   window.addEventListener('online', () => {
     show('网络已恢复', 'ok');
     setTimeout(hide, 2500);
   });
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    show(OFFLINE_TEXT, 'warn');
+    show(offlineText(), 'warn');
   }
 
   return { show, hide };

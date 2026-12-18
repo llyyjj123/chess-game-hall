@@ -1079,24 +1079,36 @@ class ChineseChessGame {
 
   bindPanelEvents() {
     const self = this;
-    document.getElementById('ccDiffGroup').addEventListener('click', function(e) {
+    document.getElementById('ccDiffGroup').addEventListener('click', async function(e) {
       const btn = e.target.closest('.diff-btn');
       if (!btn) return;
       if (self.multiplayer) return;   // 联机中换难度会重开本地棋盘，破坏房间状态
+      const next = parseInt(btn.dataset.diff);
+      if (next === self.difficulty) return;   // 点当前已选难度不应清空对局
+      if (self.moveHistory.length > 0 && !self.gameOver) {
+        const ok = await Dialog.confirm('切换难度会重新开始对局，确定吗？', {
+          title: '切换难度', okText: '重新开始', cancelText: '继续对局',
+        });
+        if (!ok) return;
+      }
       this.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      self.difficulty = parseInt(btn.dataset.diff);
-      saveDifficulty('chinese-chess', self.difficulty);
+      self.difficulty = next;
+      saveDifficulty('chinese-chess', next);
       if (self.moveHistory.length > 0) self.newGame();
     });
   }
 
   getCapturedHTML() {
     const sortP = p => [...p].sort((a,b)=>CC_VALUES[b.type]-CC_VALUES[a.type]);
+    const sum = (arr) => arr.reduce((s, p) => s + (p.type === CC_KING ? 0 : CC_VALUES[p.type]), 0);
+    const diff = sum(this.capturedByRed) - sum(this.capturedByBlack);
+    const diffText = diff === 0 ? '均势' : (diff > 0 ? `红方 +${diff}` : `黑方 +${-diff}`);
     return `<div class="captured-group"><div class="captured-label"><span class="dot red-dot"></span> 红方吃子</div>
       <div class="captured-pieces">${sortP(this.capturedByRed).map(p=>`<span class="captured-piece black-piece">${ccPieceChar(p.type,p.side)}</span>`).join('')||'<span class="empty-hint">暂无</span>'}</div></div>
       <div class="captured-group"><div class="captured-label"><span class="dot black-dot"></span> 黑方吃子</div>
-      <div class="captured-pieces">${sortP(this.capturedByBlack).map(p=>`<span class="captured-piece red-piece">${ccPieceChar(p.type,p.side)}</span>`).join('')||'<span class="empty-hint">暂无</span>'}</div></div>`;
+      <div class="captured-pieces">${sortP(this.capturedByBlack).map(p=>`<span class="captured-piece red-piece">${ccPieceChar(p.type,p.side)}</span>`).join('')||'<span class="empty-hint">暂无</span>'}</div></div>
+      <div class="material-diff" aria-live="polite">子力差：${diffText}</div>`;
   }
 
   getStatusText() {

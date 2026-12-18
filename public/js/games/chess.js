@@ -1563,14 +1563,22 @@ class ChessGame {
 
   bindPanelEvents() {
     const self = this;
-    document.getElementById('icDiffGroup').addEventListener('click', function(e) {
+    document.getElementById('icDiffGroup').addEventListener('click', async function(e) {
       const btn = e.target.closest('.diff-btn');
       if (!btn) return;
       if (self.multiplayer) return;   // 联机中换难度会重开本地棋盘，破坏房间状态
+      const next = parseInt(btn.dataset.diff);
+      if (next === self.difficulty) return;   // 点当前已选难度不应清空对局
+      if (self.moveHistory.length > 0 && !self.gameOver) {
+        const ok = await Dialog.confirm('切换难度会重新开始对局，确定吗？', {
+          title: '切换难度', okText: '重新开始', cancelText: '继续对局',
+        });
+        if (!ok) return;
+      }
       this.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      self.difficulty = parseInt(btn.dataset.diff);
-      saveDifficulty('chess', self.difficulty);
+      self.difficulty = next;
+      saveDifficulty('chess', next);
       if (self.moveHistory.length > 0) self.newGame();
     });
   }
@@ -1578,10 +1586,14 @@ class ChessGame {
   getCapturedHTML() {
     const sortP = p => [...p].sort((a,b)=>IC_VALUES[b.type]-IC_VALUES[a.type]);
     const toHTML = (arr, cls) => sortP(arr).map(p => `<span class="${cls}">${this._getPieceChar(p.type, p.side)}</span>`).join('') || '<span class="empty-hint">暂无</span>';
+    const sum = (arr) => arr.reduce((s, p) => s + (p.type === IC_KING ? 0 : IC_VALUES[p.type]), 0);
+    const diff = sum(this.capturedByWhite) - sum(this.capturedByBlack);
+    const diffText = diff === 0 ? '均势' : (diff > 0 ? `白方 +${diff}` : `黑方 +${-diff}`);
     return `<div class="captured-group"><div class="captured-label"><span class="dot red-dot"></span> 白方吃子</div>
       <div class="captured-intl">${toHTML(this.capturedByWhite, 'captured-piece black-piece')}</div></div>
       <div class="captured-group"><div class="captured-label"><span class="dot black-dot"></span> 黑方吃子</div>
-      <div class="captured-intl">${toHTML(this.capturedByBlack, 'captured-piece red-piece')}</div></div>`;
+      <div class="captured-intl">${toHTML(this.capturedByBlack, 'captured-piece red-piece')}</div></div>
+      <div class="material-diff" aria-live="polite">子力差：${diffText}</div>`;
   }
 
   getStatusText() {

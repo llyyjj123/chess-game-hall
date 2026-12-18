@@ -13,19 +13,29 @@ document.getElementById('extraActions').addEventListener('click', (e) => {
   }
 });
 
-// 启动：分享链接优先载入棋谱；否则默认进入象棋，有未完成快照时询问是否恢复；首次访问给三步轻引导
+// 启动：分享链接 > 联机对局刷新恢复 > 单机快照恢复，三者按优先级走；首次访问给三步轻引导
 requestAnimationFrame(async () => {
   const shared = typeof ReplayIO !== 'undefined' ? ReplayIO.readLocationShare() : null;
   if (shared) {
     try {
       await ReplayIO.openShare(shared);
     } catch (err) {
+      if (ReplayIO.clearReplayHash) ReplayIO.clearReplayHash();
       await switchGame('chinese-chess');
       Dialog.alert('分享链接无法载入：' + (err && err.message ? err.message : err), { title: '载入棋谱失败' });
     }
   } else {
-    await switchGame('chinese-chess');
-    await GameRecovery.offer();
+    const saved = typeof mp !== 'undefined' && mp.loadSavedSession ? mp.loadSavedSession() : null;
+    let restored = false;
+    if (saved) {
+      const r = await mp.tryRestoreSession(saved);
+      restored = !!(r && r.ok);
+    }
+    if (!restored) {
+      await switchGame('chinese-chess');
+      await GameRecovery.offer();
+      if (saved) Dialog.toast('上一局联机对局已失效，已返回本地对局', { duration: 3200 });
+    }
   }
   Guide.start();
 });

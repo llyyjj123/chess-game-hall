@@ -11,10 +11,17 @@
 // 棋盘输入（点击 / 拖拽 / 触摸）已迁到 core/pointer.js，
 // 这里不再监听 canvas 的 click —— 否则会与 pointer 事件重复触发两次落子。
 
-document.getElementById('btnNewGame').addEventListener('click', () => {
+document.getElementById('btnNewGame').addEventListener('click', async () => {
   if (!activeGame) return;
   // 联机中重开会把 multiplayer 置 false 而 mp.roomId 仍在 → 局面错乱，直接拒绝
   if (activeGame.multiplayer && typeof mp !== 'undefined' && mp.roomId) return;
+  const g = activeGame;
+  if (g.moveHistory && g.moveHistory.length > 0 && !g.gameOver) {
+    const ok = await Dialog.confirm('开始新游戏会清空当前对局，确定吗？', {
+      title: '新游戏', okText: '开始新游戏', cancelText: '继续对局',
+    });
+    if (!ok) return;
+  }
   clearMoveLog();
   if (activeGame.newGame) activeGame.newGame();
 });
@@ -28,6 +35,8 @@ document.getElementById('btnUndo').addEventListener('click', () => {
   for (let i = 0; i < undone; i++) {
     if (log.lastChild) log.removeChild(log.lastChild);
   }
+  // 单机计时同步回滚被撤销步数对应的用时段
+  if (undone && typeof LocalClock !== 'undefined' && LocalClock.undo) LocalClock.undo(undone);
 });
 
 // Tab switching
@@ -73,7 +82,8 @@ function reviewStep(delta) {
   // 联机对局中禁止复盘：复盘会把 this.board 指向历史局面，此时
   // 1) 对手落子会被套用到错误局面（applyOpponentMove 读的就是 this.board）→ 双方失步；
   // 2) 服务端下发的 hash-check 会用历史局面算指纹 → 直接判「局面不一致」终止对局。
-  if (activeGame.multiplayer) return;
+  // 观战者不落子、不参与 hash-check，可以安全复盘（实时着法由 mp 挂起，回到实时后补放）。
+  if (activeGame.multiplayer && !activeGame.spectating) return;
   const n = activeGame.moveHistory.length;
   if (n === 0) return;
   if (!activeGame.reviewing) {
@@ -82,8 +92,10 @@ function reviewStep(delta) {
     activeGame.setReviewPly(n - 1);
   } else {
     const nxt = activeGame._reviewPly + delta;
-    if (nxt >= n) activeGame.exitReview();
-    else activeGame.setReviewPly(nxt);
+    if (nxt >= n) {
+      activeGame.exitReview();
+      if (typeof mp !== 'undefined' && mp.flushSpectateQueue) mp.flushSpectateQueue();
+    } else activeGame.setReviewPly(nxt);
   }
   updateReviewUI();
 }
@@ -92,7 +104,7 @@ function reviewStep(delta) {
 function reviewJump(ply) {
   if (!activeGame || !activeGame.moveHistory) return;
   if (activeGame.aiThinking) return;
-  if (activeGame.multiplayer) return;   // 联机禁止复盘，见 reviewStep 的说明
+  if (activeGame.multiplayer && !activeGame.spectating) return;   // 联机玩家禁止复盘，见 reviewStep 的说明
   const n = activeGame.moveHistory.length;
   if (n === 0) return;
   const k = Math.max(0, Math.min(ply, n));
@@ -116,8 +128,8 @@ function updateReviewUI() {
   } else {
     pos.textContent = '实时';
     pos.classList.remove('active');
-    // 联机对局中禁用复盘入口（见 reviewStep 的说明）
-    const online = !!(activeGame.multiplayer && typeof mp !== 'undefined' && mp.roomId);
+    // 联机对局中禁用复盘入口（观战者除外，见 reviewStep 的说明）
+    const online = !!(activeGame.multiplayer && !activeGame.spectating && typeof mp !== 'undefined' && mp.roomId);
     prev.disabled = n === 0 || online;
     next.disabled = true;
   }
@@ -129,6 +141,7 @@ document.getElementById('btnRevNext').addEventListener('click', () => reviewStep
 document.getElementById('btnRevLive').addEventListener('click', () => {
   if (!activeGame || !activeGame.reviewing) return;
   activeGame.exitReview();
+  if (typeof mp !== 'undefined' && mp.flushSpectateQueue) mp.flushSpectateQueue();
   updateReviewUI();
 });
 

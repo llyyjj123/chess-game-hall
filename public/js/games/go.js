@@ -1039,24 +1039,39 @@ class GoGame {
 
   bindPanelEvents() {
     const self = this;
-    document.getElementById('goSizeGroup').addEventListener('click', function(e) {
+    document.getElementById('goSizeGroup').addEventListener('click', async function(e) {
       const btn = e.target.closest('.size-btn');
       if (!btn) return;
       if (self.multiplayer) return;   // 联机中换棋盘尺寸会重开本地棋盘，破坏房间状态
+      const sz = parseInt(btn.dataset.size);
+      if (sz === self.boardSize) return;   // 点当前已选尺寸不应清空对局
+      if (self.moveHistory.length > 0 && !self.gameOver) {
+        const ok = await Dialog.confirm('切换棋盘尺寸会重新开始对局，确定吗？', {
+          title: '切换棋盘大小', okText: '重新开始', cancelText: '继续对局',
+        });
+        if (!ok) return;
+      }
       this.querySelectorAll('.size-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      const sz = parseInt(btn.dataset.size);
       saveBoardSize(sz);
       self.setBoardSize(sz);
     });
-    document.getElementById('goDiffGroup').addEventListener('click', function(e) {
+    document.getElementById('goDiffGroup').addEventListener('click', async function(e) {
       const btn = e.target.closest('.diff-btn');
       if (!btn) return;
       if (self.multiplayer) return;   // 联机中换难度会重开本地棋盘，破坏房间状态
+      const next = parseInt(btn.dataset.diff);
+      if (next === self.difficulty) return;   // 点当前已选难度不应清空对局
+      if (self.moveHistory.length > 0 && !self.gameOver) {
+        const ok = await Dialog.confirm('切换难度会重新开始对局，确定吗？', {
+          title: '切换难度', okText: '重新开始', cancelText: '继续对局',
+        });
+        if (!ok) return;
+      }
       this.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      self.difficulty = parseInt(btn.dataset.diff);
-      saveDifficulty('go', self.difficulty);
+      self.difficulty = next;
+      saveDifficulty('go', next);
       if (self.moveHistory.length > 0) self.newGame();
     });
   }

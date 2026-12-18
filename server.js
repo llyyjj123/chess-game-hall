@@ -92,7 +92,7 @@ const PORT = process.env.PORT || 3000;
 /* ── 可调参数 ── */
 const WAITING_TTL_MS   = 5 * 60 * 1000;   // 等待中的房间多久回收
 const FINISHED_TTL_MS  = 10 * 60 * 1000;  // 已结束的房间多久回收
-const RECONNECT_MS     = 30 * 1000;       // 断线重连宽限期
+const RECONNECT_MS     = Number(process.env.RECONNECT_MS) || 30 * 1000;  // 断线重连宽限期（可配置）
 const TURN_MS          = Number(process.env.TURN_MS) || 10 * 60 * 1000;  // 每方基础用时（10 分钟包干）
 const MAX_ROOMS        = 1000;            // 全服房间上限
 const MAX_ROOMS_PER_IP = Number(process.env.MAX_ROOMS_PER_IP) || 5;   // 单 IP 建房上限
@@ -298,6 +298,8 @@ io.on('connection', (socket) => {
 
     const joinerSide = oppositeSide(room.host.side, room.gameType);
     room.joiner = { socketId: socket.id, side: joinerSide, playerId: playerId || socket.id };
+    if (room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null; }
+    room.disconnected = null;
     room.status = 'playing';
     room.turn = room.host.side;      // 由先手方开局
     room.seq = 0;
@@ -351,7 +353,7 @@ io.on('connection', (socket) => {
     socket.data.roomId = roomId;
 
     const mySide = room[who].side;
-    const oppSide = who === 'host' ? room.joiner.side : room.host.side;
+    const oppSide = room.joiner ? (who === 'host' ? room.joiner.side : room.host.side) : null;
     console.log(`[room] ${roomId} rejoined by ${socket.id} (${who})`);
 
     socket.to(roomId).emit('opponent-reconnected');
@@ -371,6 +373,9 @@ io.on('connection', (socket) => {
       roomId,
       side: mySide,
       opponentSide: oppSide,
+      hostSide: room.host.side,
+      joinerSide: room.joiner ? room.joiner.side : null,
+      firstSide: room.host.side,   // 本局先手方（再来一局后 host 即赢家先手）
       gameType: room.gameType,
       status: room.status,
       boardSize: room.boardSize,
@@ -654,6 +659,23 @@ io.on('connection', (socket) => {
     if (!who) return;
 
     socket.data.roomId = null;
+
+    // 等待中的房间房主断线（手滑刷新等）→ 同样给宽限期重连，超时才销毁
+    if (!immediate && room.status === 'waiting' && !room.joiner) {
+      room.disconnected = who;
+      room.disconnectedAt = Date.now();
+      if (room.graceTimer) clearTimeout(room.graceTimer);
+      room.graceTimer = setTimeout(() => {
+        const r = rooms.get(roomId);
+        if (r && r.disconnected) {
+          r.status = 'finished';
+          io.to(roomId).emit('opponent-left');
+          destroyRoom(roomId, 'waiting reconnect timeout');
+        }
+      }, RECONNECT_MS);
+      console.log(`[room] ${roomId} ${who} disconnected while waiting, grace ${RECONNECT_MS}ms`);
+      return;
+    }
 
     // 对局进行中且是主动断线 → 给宽限期等重连，不立刻销毁
     if (!immediate && room.status === 'playing' && room.joiner) {
