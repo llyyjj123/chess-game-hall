@@ -193,7 +193,8 @@ const ReplayIO = (() => {
     const row = document.getElementById('recordActions');
     if (!row) return;
     const ok = typeof activeGame !== 'undefined' && activeGame && SUPPORTED.includes(activeGameId)
-      && !(activeGame.multiplayer && typeof mp !== 'undefined' && mp.roomId);
+      && !activeGame.spectating
+      && !(activeGame.multiplayer && typeof mp !== 'undefined' && (mp.roomId || mp.spectating));
     if (row.hidden === !ok) return;
     row.hidden = !ok;
     if (row.style) row.style.display = ok ? '' : 'none';

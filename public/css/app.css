@@ -680,6 +680,11 @@ canvas:focus-visible {
   border-radius: var(--r-md);
 }
 
+.mp-spectate-row { display: flex; gap: var(--sp-2); align-items: stretch; }
+.mp-spectate-row .mp-input { flex: 1 1 auto; min-width: 0; }
+.mp-spectate-row .btn { flex: 0 0 auto; padding-left: var(--sp-4); padding-right: var(--sp-4); }
+.mp-spectate-info { font-size: var(--fs-xs); color: var(--text-3); text-align: center; }
+
 .mp-input {
   width: 100%;
   padding: var(--sp-3);

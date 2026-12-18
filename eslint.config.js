@@ -68,7 +68,7 @@ module.exports = [
   js.configs.recommended,
   {
     // 服务端、Electron 入口与本配置文件：CommonJS
-    files: ['server.js', 'main.js', 'eslint.config.js'],
+    files: ['server.js', 'rules-engine.js', 'main.js', 'eslint.config.js'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'commonjs',

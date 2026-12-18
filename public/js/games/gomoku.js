@@ -20,6 +20,7 @@ class GomokuGame {
   init() {
     this._reviewLive = null;
     this._reviewPly = null;
+    this.spectating = false;
     this.gkSize = GK_SIZE;
     this.board = Array.from({length: this.gkSize}, () => Array(this.gkSize).fill(0));
     this.currentPlayer = 1;
@@ -146,7 +147,11 @@ class GomokuGame {
         // 联机时按「我方 / 对手」表述；单机时按「你 / AI」。
         // 原实现一律按 humanColor（恒为黑）判断，联机时白方视角会显示反。
         const iWon = this.multiplayer ? (this.winnerSide === this.mySide) : (player === this.humanColor);
-        this.gameResult = iWon ? '你赢了！五子连珠！' : (this.multiplayer ? '对手获胜！五子连珠！' : 'AI获胜！五子连珠！');
+        if (this.spectating) {
+          this.gameResult = this.winnerSide === 'black' ? '黑方获胜！五子连珠！' : '白方获胜！五子连珠！';
+        } else {
+          this.gameResult = iWon ? '你赢了！五子连珠！' : (this.multiplayer ? '对手获胜！五子连珠！' : 'AI获胜！五子连珠！');
+        }
         if (iWon) this.statusDotClass = 'red';
         else this.statusDotClass = 'black';
         return;
@@ -561,13 +566,15 @@ class GomokuGame {
     this.render();
   }
 
-  applyOpponentMove(data) {
+  applyOpponentMove(data, side) {
     if (this.gameOver) return;
     if (data.row < 0 || data.row >= this.gkSize || data.col < 0 || data.col >= this.gkSize) return;
     if (this.board[data.row][data.col] !== 0) return;
-    const oppSide = this.mySide === 'black' ? 2 : 1;
-    this._placeStone(data.row, data.col, oppSide);
-    this.currentPlayer = this.mySide === 'black' ? 1 : 2;
+    // 观战 / 服务端下发带 side 时按真实落子方落子；否则按「我方对面」推算
+    const myNum = this.mySide === 'black' ? 1 : 2;
+    const mover = side ? (side === 'black' ? 1 : 2) : (3 - myNum);
+    this._placeStone(data.row, data.col, mover);
+    this.currentPlayer = 3 - mover;
     this.render();
     updateUI();
   }
@@ -754,6 +761,7 @@ class GomokuGame {
   getStatusText() {
     if (this.gameOver) return this.gameResult;
     if (this.aiThinking) return '电脑思考中…';
+    if (this.spectating) return this.currentPlayer === 1 ? '黑方落子' : '白方落子';
     if (this.multiplayer) {
       const isMyTurn = this.currentPlayer === (this.mySide === 'black' ? 1 : 2);
       const sideName = this.currentPlayer === 1 ? '黑方' : '白方';

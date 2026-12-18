@@ -61,6 +61,8 @@ function setTabsLoading(loading, pendingId) {
 
 async function switchGame(gameId) {
   if (activeGameId === gameId) return;
+  // 观战中切换棋种：自动退出观战（_enterSpectate 内部切棋种时走 _enteringSpectate 标记跳过）
+  if (typeof mp !== 'undefined' && mp.spectating && !mp._enteringSpectate) mp.leaveSpectate();
   // 联机对局中切换棋种必须退出房间：否则你还留在房间里，但 activeGame 已经换成别的棋种，
   // 对手那边仍在下原来的棋 —— 双方棋盘错位，而且对手完全不知道你切走了。
   if (typeof mp !== 'undefined' && mp.roomId) {
@@ -170,8 +172,9 @@ let _extraSig = null;
 function updateExtraActions() {
   const extraEl = document.getElementById('extraActions');
   if (!extraEl) return;
-  let extraHTML = activeGame.getExtraActionsHTML ? activeGame.getExtraActionsHTML() : '';
-  if (!activeGame.gameOver && activeGame.resign) {
+  // 观战中只读：不渲染任何操作按钮（认输 / 停着 / 和棋 / 重赛）
+  let extraHTML = (!activeGame.spectating && activeGame.getExtraActionsHTML) ? activeGame.getExtraActionsHTML() : '';
+  if (!activeGame.spectating && !activeGame.gameOver && activeGame.resign) {
     extraHTML += `<button class="btn" id="btnResign" style="width:100%">认输</button>`;
   }
   if (activeGame.multiplayer && !activeGame.gameOver && mp.roomId && activeGame.constructor.name === 'ChineseChessGame') {

@@ -9,7 +9,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 # 只拷运行时需要的两个东西：服务端入口 + 前端静态资源。
 # 不拷 dist/ docs/ tests/ *.docx，避免把 300MB+ 的打包产物带进镜像。
-COPY server.js ./
+COPY server.js rules-engine.js ./
 COPY public ./public
 
 # 不以 root 运行

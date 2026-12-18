@@ -5,6 +5,7 @@ const fs = require('fs');
 const helmet = require('helmet');
 const compression = require('compression');
 const { Server } = require('socket.io');
+const { createRoomRules, GO_SIZES } = require('./rules-engine');
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -95,6 +96,8 @@ const RECONNECT_MS     = 30 * 1000;       // 断线重连宽限期
 const TURN_MS          = Number(process.env.TURN_MS) || 10 * 60 * 1000;  // 每方基础用时（10 分钟包干）
 const MAX_ROOMS        = 1000;            // 全服房间上限
 const MAX_ROOMS_PER_IP = Number(process.env.MAX_ROOMS_PER_IP) || 5;   // 单 IP 建房上限
+const MAX_SPECTATORS   = Number(process.env.MAX_SPECTATORS) || 10;    // 单房间观战人数上限
+const MOVES_CAP        = 1000;            // 单房间保留的着法上限（断线重连 / 观战回放用）
 
 const rooms = new Map();       // roomId -> room
 const roomsByIp = new Map();   // ip -> 已建房数
@@ -203,6 +206,10 @@ function destroyRoom(roomId, reason) {
   if (!room) return;
   if (room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null; }
   if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
+  if (room.spectators && room.spectators.size) {
+    io.to(roomId).emit('room-closed', { reason: reason || '' });
+    room.spectators.clear();
+  }
   rooms.delete(roomId);
   if (room.ip) {
     const n = (roomsByIp.get(room.ip) || 1) - 1;
@@ -228,9 +235,12 @@ io.on('connection', (socket) => {
   });
 
   /* ── 建房 ── */
-  socket.on('create-room', ({ gameType, playerId }, cb) => {
+  socket.on('create-room', ({ gameType, playerId, boardSize }, cb) => {
     cb = cb || function () {};
     if (!FIRST_MOVER[gameType]) return cb({ error: 'Invalid game type' });
+    const roomBoardSize = gameType === 'go'
+      ? (GO_SIZES.includes(boardSize) ? boardSize : 9)
+      : null;
 
     const ip = clientIp(socket);
     if (!TRUST_PROXY && !warnedLoopback && (ip === '127.0.0.1' || ip === '::1')) {
@@ -265,13 +275,16 @@ io.on('connection', (socket) => {
       pendingDraw: null,     // 提出和棋的一方（'host' / 'joiner'），无提议时为 null
       turnTimer: null,       // 当前回合的超时定时器
       clockPaused: false,    // 断线宽限期内暂停计时
-      moves: [],             // 着法历史（供断线重连时回放漏掉的着法）
+      moves: [],             // 着法历史（供断线重连 / 观战中途加入时回放）
+      boardSize: roomBoardSize,  // 围棋棋盘大小（由房主指定，服务端据此建规则引擎）
+      rules: null,           // 服务端权威规则引擎（join-room 时创建，校验每手合法性）
+      spectators: new Map(),  // 观战者 socketId -> {}
     };
     rooms.set(roomId, room);
     socket.join(roomId);
     socket.data.roomId = roomId;
     console.log(`[room] ${roomId} created by ${socket.id} (${gameType})`);
-    cb({ roomId, side: room.host.side });
+    cb({ roomId, side: room.host.side, boardSize: room.boardSize });
   });
 
   /* ── 加入 ── */
@@ -294,7 +307,12 @@ io.on('connection', (socket) => {
     room.winner = null;
     room.pendingDraw = null;
     room.moves = [];
+    room.winnerKnown = false;
+    room.winner = null;
     resetClocks(room);
+    // 服务端权威规则引擎：按房间棋种 / 棋盘大小建一局干净局面，先手方与 room.turn 对齐
+    room.rules = createRoomRules(room.gameType, room.boardSize);
+    room.rules.reset(room.turn);
     armTurnTimer(roomId);
 
     socket.join(roomId);
@@ -302,8 +320,15 @@ io.on('connection', (socket) => {
     console.log(`[room] ${roomId} joined by ${socket.id} (side: ${joinerSide})`);
 
     // 直接把对手方一并返回，避免客户端再自己推算（原先客户端手写的映射对五子棋/围棋是错的）
-    cb(Object.assign({ roomId, side: joinerSide, opponentSide: room.host.side }, clockPayload(room)));
-    socket.to(roomId).emit('game-start', Object.assign({ opponentSide: joinerSide }, clockPayload(room)));
+    cb(Object.assign({
+      roomId, side: joinerSide, opponentSide: room.host.side, boardSize: room.boardSize,
+    }, clockPayload(room)));
+    socket.to(roomId).emit('game-start', Object.assign({
+      opponentSide: joinerSide,
+      hostSide: room.host.side,
+      joinerSide,
+      boardSize: room.boardSize,
+    }, clockPayload(room)));
   });
 
   /* ── 断线重连：凭 roomId + playerId 恢复席位 ── */
@@ -348,8 +373,37 @@ io.on('connection', (socket) => {
       opponentSide: oppSide,
       gameType: room.gameType,
       status: room.status,
+      boardSize: room.boardSize,
       moves: missed,
     }, clockPayload(room)));
+  });
+
+  /* ── 观战：只读第三人，加入 socket.io 房间接收后续广播 ── */
+  socket.on('spectate-room', ({ roomId }, cb) => {
+    cb = cb || function () {};
+    roomId = String(roomId || '').trim().toUpperCase();
+    const room = rooms.get(roomId);
+    if (!room) return cb({ error: '房间不存在' });
+    if (!room.spectators.has(socket.id) && room.spectators.size >= MAX_SPECTATORS) {
+      return cb({ error: '观战人数已满' });
+    }
+    room.spectators.set(socket.id, {});
+    socket.data.roomId = roomId;
+    socket.data.spectating = true;
+    socket.join(roomId);
+    console.log(`[room] ${roomId} spectator ${socket.id} joined (${room.spectators.size})`);
+    cb(Object.assign({
+      ok: true,
+      roomId,
+      gameType: room.gameType,
+      status: room.status,
+      hostSide: room.host.side,
+      joinerSide: room.joiner ? room.joiner.side : null,
+      boardSize: room.boardSize || null,
+      moves: room.moves.slice(),
+      spectatorCount: room.spectators.size,
+    }, clockPayload(room)));
+    io.to(roomId).emit('spectator-count', { count: room.spectators.size });
   });
 
   /* ── 走子：服务端校验归属 / 回合 / 序号 / 用时 ── */
@@ -369,6 +423,12 @@ io.on('connection', (socket) => {
       socket.emit('move-rejected', { reason: 'bad-seq', expect: room.seq + 1, seq: room.seq });
       return;
     }
+    // 服务端权威规则校验：走法本身不合法直接拒绝，不扣时、不推进 seq
+    const prep = room.rules ? room.rules.prepareMove(mySide, moveData) : { ok: false, reason: 'illegal-move' };
+    if (!prep.ok) {
+      socket.emit('move-rejected', { reason: prep.reason, expect: room.turn, seq: room.seq });
+      return;
+    }
     if (consumeClock(room, mySide)) {                     // 超时
       room.status = 'finished';
       room.winnerKnown = true;
@@ -378,18 +438,25 @@ io.on('connection', (socket) => {
       return;
     }
 
+    const out = room.rules.commit(prep);                  // 服务端同步落子并判定终局
     room.seq = seq;
     room.turn = otherSideOf(room, mySide);
     room.lastMover = mySide;
     room.hashes = null;
     room.pendingDraw = null;                              // 有人落子，之前的和棋提议自动作废
-    room.moves.push({ seq, kind: 'move', moveData });     // 记入历史，供断线重连回放
-    if (room.moves.length > 300) room.moves.shift();
+    room.moves.push({ seq, kind: 'move', moveData, side: mySide });   // 记入历史，供重连 / 观战回放
+    if (room.moves.length > MOVES_CAP) room.moves.shift();
+    if (out.gameOver) {
+      room.status = 'finished';
+      room.winnerKnown = true;
+      room.winner = out.winner || null;
+      room.pendingDraw = null;
+    }
     armTurnTimer(roomId);
 
-    socket.to(roomId).emit('opponent-move', { moveData, seq });
-    socket.emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt });
-    socket.to(roomId).emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt });
+    socket.to(roomId).emit('opponent-move', { moveData, seq, side: mySide });
+    socket.emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt, gameOver: out.gameOver });
+    socket.to(roomId).emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt, gameOver: out.gameOver });
 
     // 双端局面指纹比对（防作弊 L2）
     io.to(roomId).emit('hash-check', { seq: room.seq });
@@ -410,6 +477,11 @@ io.on('connection', (socket) => {
       socket.emit('move-rejected', { reason: 'bad-seq', expect: room.seq + 1, seq: room.seq });
       return;
     }
+    const prepPass = room.rules ? room.rules.preparePass(mySide) : { ok: false, reason: 'illegal-move' };
+    if (!prepPass.ok) {
+      socket.emit('move-rejected', { reason: prepPass.reason, expect: room.turn, seq: room.seq });
+      return;
+    }
     if (consumeClock(room, mySide)) {
       room.status = 'finished';
       room.winnerKnown = true;
@@ -418,16 +490,23 @@ io.on('connection', (socket) => {
       io.to(roomId).emit('flag-fall', { side: mySide });
       return;
     }
+    const out = room.rules.commitPass(mySide);
     room.seq = seq;
     room.turn = otherSideOf(room, mySide);
     room.lastMover = mySide;
     room.hashes = null;
     room.pendingDraw = null;
-    room.moves.push({ seq, kind: 'pass' });
-    if (room.moves.length > 300) room.moves.shift();
+    room.moves.push({ seq, kind: 'pass', side: mySide });
+    if (room.moves.length > MOVES_CAP) room.moves.shift();
+    if (out.gameOver) {
+      room.status = 'finished';
+      room.winnerKnown = true;
+      room.winner = out.winner || null;
+      room.pendingDraw = null;
+    }
     armTurnTimer(roomId);
-    socket.to(roomId).emit('opponent-pass');
-    io.to(roomId).emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt });
+    socket.to(roomId).emit('opponent-pass', { side: mySide });
+    io.to(roomId).emit('move-ack', { seq, clock: room.clock, turn: room.turn, turnStartedAt: room.turnStartedAt, gameOver: out.gameOver });
   });
 
   /* ── 局面指纹比对 ── */
@@ -458,7 +537,7 @@ io.on('connection', (socket) => {
     room.winnerKnown = true;
     room.winner = otherSideOf(room, room[who].side);
     room.pendingDraw = null;
-    socket.to(roomId).emit('opponent-resigned');
+    socket.to(roomId).emit('opponent-resigned', { side: room[who].side });
   });
 
   /* ── 和棋 ── */
@@ -500,13 +579,13 @@ io.on('connection', (socket) => {
     const room = rooms.get(roomId);
     if (!room) return;
     if (!memberOf(room, socket.id)) return;
-    // 胜者先手由服务端判定，不再直接采信客户端自报：
-    // 认输 / 超时 / 和棋 / 局面不一致 → 服务端已知；正常终局（将死、连五）胜者必为最后落子方；
-    // 围棋按点目判定，服务端没有规则引擎，只能采信客户端上报的胜负（仅接受房间内两方的边）。
-    if (room.gameType === 'go') {
-      room.lastWinner = (winner === room.host.side || winner === room.joiner.side) ? winner : null;
-    } else if (room.winnerKnown) {
+    // 胜者先手由服务端判定，不采信客户端自报：
+    // 服务端规则引擎已判定终局（将死 / 连五 / 围棋点目 / 认输 / 超时 / 和棋）时以服务端为准；
+    // 尚未终局就点重赛的旧行为仍按最后落子方（围棋兜底才看客户端上报的合法边）。
+    if (room.winnerKnown) {
       room.lastWinner = room.winner;
+    } else if (room.gameType === 'go') {
+      room.lastWinner = (winner === room.host.side || winner === room.joiner.side) ? winner : null;
     } else {
       room.lastWinner = room.lastMover || null;
     }
@@ -537,17 +616,36 @@ io.on('connection', (socket) => {
     room.pendingDraw = null;
     room.moves = [];
     resetClocks(room);
+    // 规则引擎同步重置（赢家先手：room.turn = 新 host 的阵营）
+    room.rules = createRoomRules(room.gameType, room.boardSize);
+    room.rules.reset(room.turn);
     armTurnTimer(roomId);
 
     const payload = Object.assign({
       hostSide: room.host.side,
       joinerSide: room.joiner.side,
+      boardSize: room.boardSize,
     }, clockPayload(room));
     io.to(roomId).emit('rematch-start', payload);
   });
 
   /* ── 离开 / 断线 ── */
   function handleLeave(immediate) {
+    // 观战者离开：只需从房间观战名单移除并广播人数；不影响对局双方
+    if (socket.data.spectating) {
+      const rid = socket.data.roomId;
+      socket.data.roomId = null;
+      socket.data.spectating = false;
+      if (rid) {
+        const r = rooms.get(rid);
+        if (r && r.spectators) {
+          r.spectators.delete(socket.id);
+          io.to(rid).emit('spectator-count', { count: r.spectators.size });
+        }
+        socket.leave(rid);
+      }
+      return;
+    }
     const roomId = socket.data.roomId;
     if (!roomId) return;
     const room = rooms.get(roomId);

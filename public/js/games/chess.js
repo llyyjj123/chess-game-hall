@@ -48,6 +48,7 @@ class ChessGame {
   init() {
     this._reviewLive = null;
     this._reviewPly = null;
+    this.spectating = false;
     this.board = this._createBoard();
     this.currentTurn = IC_WHITE;
     this.selectedPiece = null;
@@ -1587,6 +1588,7 @@ class ChessGame {
     if (this.gameOver) return this.gameResult;
     if (this.aiThinking) return '电脑思考中…';
     if (this.selectedPiece) return '请点击目标位置走棋';
+    if (this.spectating) return this.currentTurn === IC_WHITE ? '白方走棋' : '黑方走棋';
     if (this.multiplayer) {
       const mySideNum = this.mySide === 'white' ? IC_WHITE : IC_BLACK;
       const isMyTurn = this.currentTurn === mySideNum;

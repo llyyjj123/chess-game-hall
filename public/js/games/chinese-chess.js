@@ -50,6 +50,7 @@ class ChineseChessGame {
   init() {
     this._reviewLive = null;
     this._reviewPly = null;
+    this.spectating = false;
     this.board = this._createBoard();
     this.currentTurn = RED;
     this.selectedPiece = null;
@@ -1102,6 +1103,7 @@ class ChineseChessGame {
     if (this.gameOver) return this.gameResult;
     if (this.aiThinking) return '电脑思考中…';
     if (this.selectedPiece) return '请点击目标位置走棋';
+    if (this.spectating) return this.currentTurn === RED ? '红方走棋' : '黑方走棋';
     if (this.multiplayer) {
       const mySideNum = this.mySide === 'red' ? RED : BLACK;
       const isMyTurn = this.currentTurn === mySideNum;
