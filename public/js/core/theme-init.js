@@ -10,4 +10,9 @@ try {
   // 棋盘主题与界面主题互相独立，同样提前落到 <html data-board>
   var b = localStorage.getItem('chess-board');
   if (b === 'wood' || b === 'modern' || b === 'night') document.documentElement.dataset.board = b;
+  // 高对比度模式：用户手动设过以用户为准；没设过则跟随系统 prefers-contrast
+  var c = localStorage.getItem('chess-contrast');
+  if (c === 'high') document.documentElement.dataset.contrast = 'high';
+  else if (c !== 'normal' && window.matchMedia && window.matchMedia('(prefers-contrast: more)').matches)
+    document.documentElement.dataset.contrast = 'high';
 } catch {}

@@ -111,10 +111,11 @@ const Guide = (() => {
   return { start, next, finish, refresh, hide, showRules };
 })();
 
-/* ── 辅助开关（面板里的三个小按钮） ── */
+/* ── 辅助开关（面板里的小按钮） ── */
 (function () {
   const hintBtn = document.getElementById('btnHint');
   const confirmBtn = document.getElementById('btnConfirm');
+  const clockBtn = document.getElementById('btnClock');
   const rulesBtn = document.getElementById('btnRules');
   const skipBtn = document.getElementById('guideSkip');
   const nextBtn = document.getElementById('guideNext');
@@ -140,6 +141,13 @@ const Guide = (() => {
     confirmBtn.textContent = CONFIRM_LABEL[v] || CONFIRM_LABEL.auto;
   }
 
+  function syncClock() {
+    if (!clockBtn) return;
+    const on = prefGet('clock:local', '1') !== '0';
+    clockBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    clockBtn.textContent = on ? '计时 · 开' : '计时 · 关';
+  }
+
   if (hintBtn) {
     hintBtn.addEventListener('click', () => {
       prefSet('hint:moves', prefGet('hint:moves', '1') !== '0' ? '0' : '1');
@@ -155,9 +163,17 @@ const Guide = (() => {
     });
   }
   if (rulesBtn) rulesBtn.addEventListener('click', () => Guide.showRules());
+  if (clockBtn) {
+    clockBtn.addEventListener('click', () => {
+      prefSet('clock:local', prefGet('clock:local', '1') !== '0' ? '0' : '1');
+      syncClock();
+      if (typeof LocalClock !== 'undefined') LocalClock.render();
+    });
+  }
   if (skipBtn) skipBtn.addEventListener('click', () => Guide.finish());
   if (nextBtn) nextBtn.addEventListener('click', () => Guide.next());
 
   syncHint();
   syncConfirm();
+  syncClock();
 })();

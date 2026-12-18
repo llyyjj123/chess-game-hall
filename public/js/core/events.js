@@ -145,3 +145,28 @@ window.addEventListener('resize', () => {
   }, 120);
 });
 
+// 小屏（≤640px）底部抽屉：侧栏在窄屏上是屏幕下方的抽屉，
+// 点「面板」展开 / 收起，点遮罩或按 Esc 关闭
+(function () {
+  const toggle = document.getElementById('drawerToggle');
+  const panel = document.getElementById('sidePanel');
+  const backdrop = document.getElementById('drawerBackdrop');
+  if (!toggle || !panel) return;
+
+  function isOpen() {
+    return panel.classList.contains('is-open');
+  }
+  function setOpen(open) {
+    if (open) panel.classList.add('is-open');
+    else panel.classList.remove('is-open');
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (backdrop) backdrop.hidden = !open;
+  }
+
+  toggle.addEventListener('click', () => setOpen(!isOpen()));
+  if (backdrop) backdrop.addEventListener('click', () => setOpen(false));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isOpen()) setOpen(false);
+  });
+})();
+

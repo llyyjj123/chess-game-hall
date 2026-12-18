@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>棋类游戏大厅</title>
-<link rel="icon" href="favicon.svg?v=2.2.0" type="image/svg+xml">
-<script src="js/core/theme-init.js?v=2.2.0"></script>
-<link rel="stylesheet" href="css/app.css?v=2.2.0">
+<link rel="icon" href="favicon.svg?v=2.3.0" type="image/svg+xml">
+<script src="js/core/theme-init.js?v=2.3.0"></script>
+<link rel="stylesheet" href="css/app.css?v=2.3.0">
 </head>
 <body>
 
@@ -24,6 +24,9 @@
     <button class="icon-toggle" id="boardToggle" type="button" title="切换棋盘主题（木质 / 现代 / 夜间）">
       <span id="boardLabel">木质</span>
     </button>
+    <button class="icon-toggle" id="contrastToggle" type="button" title="切换高对比度模式" aria-pressed="false">
+      <span id="contrastLabel">高对比</span>
+    </button>
     <button class="theme-toggle" id="themeToggle" type="button" title="切换主题">
       <span class="swatch"></span>
       <span id="themeLabel">深色</span>
@@ -31,7 +34,7 @@
   </div>
 </header>
 
-<nav class="game-tabs" id="gameTabs">
+<nav class="game-tabs" id="gameTabs" aria-label="选择棋种">
   <button class="tab-btn active" data-game="chinese-chess">象棋</button>
   <button class="tab-btn" data-game="gomoku">五子棋</button>
   <button class="tab-btn" data-game="chess">国际象棋</button>
@@ -40,31 +43,50 @@
 
 <div class="main-container">
   <div class="board-section">
-    <div class="board-wrapper">
-      <canvas id="boardCanvas"></canvas>
-      <canvas id="dragLayer" class="drag-layer" aria-hidden="true"></canvas>
+    <!-- 核心信息层：回合状态 + 计时，移到棋盘正上方（手机上不用滚动就能看到） -->
+    <div class="board-head">
+      <div class="status-bar">
+        <div class="status-dot red" id="statusDot" aria-hidden="true"></div>
+        <span class="status-text" id="statusText" role="status" aria-live="polite">红方走棋</span>
+      </div>
+      <!-- 联机计时（net/multiplayer.js 的 renderClocks 负责刷新） -->
+      <div class="mp-clocks" id="mpClocks" style="display:none;">
+        <div class="mp-clock" id="mpClockMine"><span class="mp-clock-label">我方</span><span class="mp-clock-time">--:--</span></div>
+        <div class="mp-clock" id="mpClockOpp"><span class="mp-clock-label">对手</span><span class="mp-clock-time">--:--</span></div>
+      </div>
+      <!-- 单机计时（core/clock.js 的 LocalClock 负责刷新） -->
+      <div class="mp-clocks" id="localClocks" hidden>
+        <div class="mp-clock" id="localClockFirst"><span class="mp-clock-label" id="localClockFirstLabel">红方</span><span class="mp-clock-time">00:00</span></div>
+        <div class="mp-clock" id="localClockSecond"><span class="mp-clock-label" id="localClockSecondLabel">黑方</span><span class="mp-clock-time">00:00</span></div>
+      </div>
+      <!-- 小屏（≤640px）显示：把侧栏以底部抽屉形式展开 -->
+      <button class="icon-toggle drawer-toggle" id="drawerToggle" type="button" aria-expanded="false" aria-controls="sidePanel">面板</button>
     </div>
-    <!-- 小屏防误触：第一次点只预览目标格，点「确认落子」或再点一次同一格才真正落子 -->
-    <div class="confirm-bar" id="confirmBar" hidden>
-      <button class="btn primary" id="btnConfirmOk" type="button">确认落子</button>
-      <button class="btn" id="btnConfirmCancel" type="button">取消</button>
-    </div>
-    <!-- 首次进入的三步轻引导 -->
-    <div class="guide-card" id="guideCard" role="status" aria-live="polite" hidden>
-      <div class="guide-step" id="guideStep"></div>
-      <div class="guide-actions">
-        <button class="small-btn" id="guideSkip" type="button">跳过</button>
-        <button class="small-btn" id="guideNext" type="button">下一步</button>
+
+    <div class="board-stage">
+      <div class="board-wrapper">
+        <canvas id="boardCanvas" role="application" tabindex="0" aria-label="棋盘：方向键移动光标，回车或空格选中 / 落子"></canvas>
+        <canvas id="dragLayer" class="drag-layer" aria-hidden="true"></canvas>
+      </div>
+      <!-- 小屏防误触：第一次点只预览目标格，点「确认落子」或再点一次同一格才真正落子 -->
+      <div class="confirm-bar" id="confirmBar" hidden>
+        <button class="btn primary" id="btnConfirmOk" type="button">确认落子</button>
+        <button class="btn" id="btnConfirmCancel" type="button">取消</button>
+      </div>
+      <!-- 首次进入的三步轻引导 -->
+      <div class="guide-card" id="guideCard" role="status" aria-live="polite" hidden>
+        <div class="guide-step" id="guideStep"></div>
+        <div class="guide-actions">
+          <button class="small-btn" id="guideSkip" type="button">跳过</button>
+          <button class="small-btn" id="guideNext" type="button">下一步</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <aside class="panel" id="sidePanel">
-    <div class="status-bar">
-      <div class="status-dot red" id="statusDot"></div>
-      <span class="status-text" id="statusText">红方走棋</span>
-    </div>
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
 
+  <aside class="panel" id="sidePanel" aria-label="对局面板">
     <div id="panelControls">
       <!-- Game-specific controls injected here -->
     </div>
@@ -72,12 +94,13 @@
     <div class="assist-row" id="assistRow">
       <button class="chip-btn" id="btnHint" type="button" aria-pressed="true" title="选中棋子后显示可走位置">落点提示</button>
       <button class="chip-btn" id="btnConfirm" type="button" aria-pressed="true" title="小屏防误触：点一次预览，再点一次才落子">落子确认</button>
+      <button class="chip-btn" id="btnClock" type="button" aria-pressed="true" title="单机对局显示双方累计用时">计时</button>
       <button class="chip-btn" id="btnRules" type="button" title="查看当前棋种规则">规则</button>
     </div>
 
     <div class="move-log-container">
-      <div class="move-log-title">棋谱记录 · 点击任意一手可跳转复盘</div>
-      <div class="move-log-list" id="moveLog"></div>
+      <div class="move-log-title" id="moveLogTitle">棋谱记录 · 点击任意一手可跳转复盘</div>
+      <div class="move-log-list" id="moveLog" role="list" aria-label="棋谱记录"></div>
     </div>
 
     <div class="review-bar">
@@ -110,22 +133,24 @@
 <!-- 首屏只加载平台层。棋种脚本由 core/platform.js 的 loadGameScript() 按需注入，
      socket.io 客户端由 net/multiplayer.js 在进入联机模式时注入，都不在首屏请求里。
      资源 URL 统一带 ?v=，配合服务端 immutable 强缓存；改资源后递增 framework.js 里的 ASSET_VERSION。 -->
-<script defer src="js/core/framework.js?v=2.2.0"></script>
-<script defer src="js/core/prefs.js?v=2.2.0"></script>
-<script defer src="js/core/sound.js?v=2.2.0"></script>
-<script defer src="js/core/anim.js?v=2.2.0"></script>
-<script defer src="js/core/dialog.js?v=2.2.0"></script>
-<script defer src="js/core/platform.js?v=2.2.0"></script>
-<script defer src="js/core/events.js?v=2.2.0"></script>
-<script defer src="js/core/pointer.js?v=2.2.0"></script>
-<script defer src="js/core/assist.js?v=2.2.0"></script>
-<script defer src="js/core/recover.js?v=2.2.0"></script>
-<script defer src="js/core/net-status.js?v=2.2.0"></script>
-<script defer src="js/core/theme.js?v=2.2.0"></script>
-<script defer src="js/ai/search.js?v=2.2.0"></script>
-<script defer src="js/ai/engine.js?v=2.2.0"></script>
-<script defer src="js/net/multiplayer.js?v=2.2.0"></script>
-<script defer src="js/main.js?v=2.2.0"></script>
+<script defer src="js/core/framework.js?v=2.3.0"></script>
+<script defer src="js/core/prefs.js?v=2.3.0"></script>
+<script defer src="js/core/sound.js?v=2.3.0"></script>
+<script defer src="js/core/anim.js?v=2.3.0"></script>
+<script defer src="js/core/dialog.js?v=2.3.0"></script>
+<script defer src="js/core/platform.js?v=2.3.0"></script>
+<script defer src="js/core/events.js?v=2.3.0"></script>
+<script defer src="js/core/pointer.js?v=2.3.0"></script>
+<script defer src="js/core/assist.js?v=2.3.0"></script>
+<script defer src="js/core/clock.js?v=2.3.0"></script>
+<script defer src="js/core/recover.js?v=2.3.0"></script>
+<script defer src="js/core/net-status.js?v=2.3.0"></script>
+<script defer src="js/core/a11y.js?v=2.3.0"></script>
+<script defer src="js/core/theme.js?v=2.3.0"></script>
+<script defer src="js/ai/search.js?v=2.3.0"></script>
+<script defer src="js/ai/engine.js?v=2.3.0"></script>
+<script defer src="js/net/multiplayer.js?v=2.3.0"></script>
+<script defer src="js/main.js?v=2.3.0"></script>
 
 </body>
 </html>

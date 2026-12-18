@@ -115,6 +115,7 @@ async function switchGame(gameId) {
   updateUI();
   if (typeof Guide !== 'undefined') Guide.refresh();
   if (typeof BoardInput !== 'undefined') BoardInput.reset();
+  if (typeof LocalClock !== 'undefined') LocalClock.reset(gameId);
 }
 
 function updateSidePanel() {
@@ -153,24 +154,45 @@ function updateSidePanel() {
     capArea.style.display = 'none';
   }
 
-  // Extra actions
+  // 额外操作按钮统一由 updateUI() 渲染（这里不再重复写一遍 innerHTML）
+  updateUI();
+}
+
+// 只在内容真的变化时才写 DOM：避免同一文案重复写入触发屏幕阅读器反复播报
+function setText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+// 额外操作区（认输 / 和棋 / 再来一局 / 围棋停着…）按签名做「按需重绘」：
+// 原实现每次 updateUI 都整体替换 innerHTML，按钮在点击瞬间被重建会导致点击丢失。
+let _extraSig = null;
+
+function updateExtraActions() {
   const extraEl = document.getElementById('extraActions');
+  if (!extraEl) return;
   let extraHTML = activeGame.getExtraActionsHTML ? activeGame.getExtraActionsHTML() : '';
+  if (!activeGame.gameOver && activeGame.resign) {
+    extraHTML += `<button class="btn" id="btnResign" style="width:100%">认输</button>`;
+  }
   if (activeGame.multiplayer && !activeGame.gameOver && mp.roomId && activeGame.constructor.name === 'ChineseChessGame') {
     extraHTML += `<button class="btn" id="btnDraw" style="width:100%">提议和棋</button>`;
   }
   if (activeGame.multiplayer && activeGame.gameOver && mp.roomId) {
     extraHTML += `<button class="btn primary" id="btnRematch" style="width:100%">再来一局</button>`;
   }
+  if (extraHTML === _extraSig) return;
+  _extraSig = extraHTML;
   extraEl.innerHTML = extraHTML;
   extraEl.style.display = extraHTML ? '' : 'none';
+  const resignBtn = document.getElementById('btnResign');
+  if (resignBtn) resignBtn.onclick = () => {
+    Dialog.confirm('确定认输？', { title: '认输', okText: '认输', cancelText: '继续对局' })
+      .then((ok) => { if (ok) activeGame.resign(); });
+  };
   const drawBtn = document.getElementById('btnDraw');
   if (drawBtn) drawBtn.onclick = () => mp.offerDraw();
-  if (activeGame.multiplayer && activeGame.gameOver && mp.roomId) {
-    document.getElementById('btnRematch').onclick = () => mp.requestRematch();
-  }
-
-  updateUI();
+  const rematchBtn = document.getElementById('btnRematch');
+  if (rematchBtn) rematchBtn.onclick = () => mp.requestRematch();
 }
 
 function updateUI() {
@@ -194,34 +216,19 @@ function updateUI() {
     dotClass = activeGame.currentTurn === 0 ? 'red' : 'black';
   }
   document.getElementById('statusDot').className = 'status-dot ' + dotClass;
-  document.getElementById('statusText').textContent = activeGame.getStatusText();
-  document.getElementById('moveHint').textContent = activeGame.getHintText ? activeGame.getHintText() : '';
+  const statusText = activeGame.getStatusText();
+  setText(document.getElementById('statusText'), statusText);
+  setText(document.getElementById('moveHint'), activeGame.getHintText ? activeGame.getHintText() : '');
 
-  // Update extra actions (resign / draw / rematch)
-  // 注意：这里才是 extraActions 的最终归属 —— updateSidePanel 也会写一次，
-  // 但它末尾会调用本函数，所以按钮必须在这里加，否则会被覆盖掉。
-  const extraEl = document.getElementById('extraActions');
-  let extraHTML = activeGame.getExtraActionsHTML ? activeGame.getExtraActionsHTML() : '';
-  if (!activeGame.gameOver && activeGame.resign) {
-    extraHTML += `<button class="btn" id="btnResign" style="width:100%">认输</button>`;
+  // 屏幕阅读器：给棋盘一个会随局面更新的可读描述
+  if (typeof canvas !== 'undefined' && canvas && canvas.setAttribute) {
+    const gname = (typeof GAME_LABELS !== 'undefined' && GAME_LABELS[activeGameId]) ? GAME_LABELS[activeGameId] : '棋';
+    const aria = gname + '棋盘：' + statusText + '。方向键移动光标，回车或空格选中 / 落子。';
+    if (canvas.getAttribute('aria-label') !== aria) canvas.setAttribute('aria-label', aria);
   }
-  if (activeGame.multiplayer && !activeGame.gameOver && mp.roomId && activeGame.constructor.name === 'ChineseChessGame') {
-    extraHTML += `<button class="btn" id="btnDraw" style="width:100%">提议和棋</button>`;
-  }
-  if (activeGame.multiplayer && activeGame.gameOver && mp.roomId) {
-    extraHTML += `<button class="btn primary" id="btnRematch" style="width:100%">再来一局</button>`;
-  }
-  extraEl.innerHTML = extraHTML;
-  extraEl.style.display = extraHTML ? '' : 'none';
-  const resignBtn = document.getElementById('btnResign');
-  if (resignBtn) resignBtn.onclick = () => {
-    Dialog.confirm('确定认输？', { title: '认输', okText: '认输', cancelText: '继续对局' })
-      .then((ok) => { if (ok) activeGame.resign(); });
-  };
-  const drawBtn2 = document.getElementById('btnDraw');
-  if (drawBtn2) drawBtn2.onclick = () => mp.offerDraw();
-  const rematchBtn = document.getElementById('btnRematch');
-  if (rematchBtn) rematchBtn.onclick = () => mp.requestRematch();
+
+  // 额外操作按钮（认输 / 和棋 / 再来一局…）
+  updateExtraActions();
 
   // 联机对局中：重开 / 悔棋 / 难度 / 棋盘尺寸都会重置本地棋盘，而 mp.roomId 仍在服务端房间里 ——
   // newGame() 会把 multiplayer 置 false，于是本地 AI 开始替对手走子，socket 仍继续灌入对手着法，
@@ -239,6 +246,8 @@ function updateUI() {
 
   // 复盘工具条状态（updateReviewUI 定义在 events.js，加载顺序在后，故做存在性判断）
   if (typeof updateReviewUI === 'function') updateReviewUI();
+  // 单机计时显隐（进入 / 离开联机房间时同步）
+  if (typeof LocalClock !== 'undefined') LocalClock.sync();
 }
 
 function updateMoveLog(moveText) {
@@ -268,6 +277,8 @@ function updateMoveLog(moveText) {
   log.scrollTop = log.scrollHeight;
   // 四个棋种每手棋都会走到这里，正好作为「写恢复快照」的统一挂载点
   if (typeof GameRecovery !== 'undefined') GameRecovery.save();
+  // 单机计时：每手棋后结算刚走完一方的用时
+  if (typeof LocalClock !== 'undefined') LocalClock.onMove();
 }
 
 // 棋谱列表点击 → 直接跳到那一手之后的局面（复盘）
@@ -280,5 +291,7 @@ document.getElementById('moveLog').addEventListener('click', (e) => {
 function clearMoveLog() {
   document.getElementById('moveLog').innerHTML = '';
   if (typeof GameRecovery !== 'undefined') GameRecovery.clear();
+  // 新开局 / 新棋种：单机计时清零重新开始
+  if (typeof LocalClock !== 'undefined') LocalClock.reset(activeGameId);
 }
 

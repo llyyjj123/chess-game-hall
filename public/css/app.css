@@ -145,6 +145,61 @@
   --success: #4a7c52;
   --warn: #a8762c;
 }
+
+/* ── 高对比度模式（core/a11y.js 切换 <html data-contrast="high">） ──
+   提亮正文 / 辅助文字、加粗描边、放大焦点环；两套界面主题各一组覆盖 */
+[data-theme="dark"][data-contrast="high"] {
+  --bg: #000000;
+  --surface-1: #0d0c0b;
+  --surface-2: #161412;
+  --surface-3: #211e1a;
+  --border: #7a6c5b;
+  --border-strong: #c2ae92;
+  --text: #ffffff;
+  --text-2: #ebe3d7;
+  --text-3: #c9bdac;
+  --accent: #ffd867;
+  --accent-soft: rgba(255, 216, 103, .24);
+  --accent-ink: #000000;
+  --danger: #ff9078;
+  --success: #93dda1;
+  --warn: #ffc56e;
+}
+
+[data-theme="light"][data-contrast="high"] {
+  --bg: #ffffff;
+  --surface-1: #ffffff;
+  --surface-2: #ffffff;
+  --surface-3: #ece7dd;
+  --border: #4a4238;
+  --border-strong: #1f1b16;
+  --text: #000000;
+  --text-2: #24201a;
+  --text-3: #443c32;
+  --accent: #5a3f08;
+  --accent-soft: rgba(90, 63, 8, .16);
+  --accent-ink: #ffffff;
+  --danger: #8f1d0c;
+  --success: #1f5c2b;
+  --warn: #6e4600;
+}
+
+[data-contrast="high"] .btn,
+[data-contrast="high"] .tab-btn,
+[data-contrast="high"] .chip-btn,
+[data-contrast="high"] .review-btn,
+[data-contrast="high"] .small-btn,
+[data-contrast="high"] .theme-toggle,
+[data-contrast="high"] .icon-toggle,
+[data-contrast="high"] .status-bar,
+[data-contrast="high"] .move-log-container,
+[data-contrast="high"] .captured-group,
+[data-contrast="high"] .diff-group,
+[data-contrast="high"] .size-group,
+[data-contrast="high"] .mp-toggle {
+  border-width: 2px;
+}
+[data-contrast="high"] :focus-visible { outline-width: 3px; }
 /* ===================================================================
    base.css — 重置、排版、页面骨架、关键帧
    简约化：去掉背景渐变与文字发光，改用纯色底 + 无衬线正文。
@@ -199,6 +254,8 @@ body {
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--sp-2);
 }
 
@@ -269,8 +326,29 @@ body {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-3);
+}
+
+/* 棋盘上方核心信息条：回合状态 + 计时（手机上不用滚动就能看到） */
+.board-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  width: 100%;
+}
+.board-head .status-bar { flex: 1 1 150px; min-width: 0; }
+.board-head .mp-clocks { flex: 0 1 220px; min-width: 140px; }
+.mp-clocks[hidden] { display: none; }
+
+/* 棋盘舞台：承接棋盘与两个浮层卡片（落子确认条、新手引导卡） */
+.board-stage {
+  position: relative;
+  display: flex;
   justify-content: center;
+  width: 100%;
 }
 
 .board-wrapper {
@@ -300,6 +378,13 @@ canvas {
   height: 100%;
   max-width: none;
   pointer-events: none;
+}
+
+/* 键盘聚焦棋盘时的焦点环（只对键盘用户显示） */
+canvas:focus { outline: none; }
+canvas:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
 }
 
 /* ── 侧栏 ── */
@@ -904,3 +989,52 @@ canvas {
 
 /* 规则速查等长文案：限高可滚动，避免小屏弹层顶出屏幕 */
 .dlg-msg { max-height: 56vh; overflow-y: auto; }
+
+/* ===================================================================
+   响应式（P1-5）
+   · 平板：901~1200px 收一档间距与侧栏宽度
+   · 手机（≤640px）：侧栏改为底部抽屉，棋盘占满宽度
+   =================================================================== */
+
+.drawer-toggle { display: none; }
+.drawer-backdrop { display: none; }
+
+@media (min-width: 901px) and (max-width: 1200px) {
+  body { padding: var(--sp-3); }
+  .main-container { gap: var(--sp-4); padding: var(--sp-4); }
+  .panel { flex-basis: 240px; padding-left: var(--sp-4); }
+}
+
+@media (max-width: 640px) {
+  .drawer-toggle { display: inline-flex; flex: 0 0 auto; margin-left: auto; }
+
+  .panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 140;
+    width: 100%;
+    max-height: 78vh;
+    padding: var(--sp-4);
+    padding-bottom: calc(var(--sp-4) + env(safe-area-inset-bottom, 0px));
+    border: 1px solid var(--border-strong);
+    border-bottom: 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    background: var(--surface-1);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, .35);
+    transform: translateY(105%);
+    visibility: hidden;
+    transition: transform .22s var(--ease), visibility .22s;
+  }
+  .panel.is-open { transform: translateY(0); visibility: visible; }
+
+  .drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 130;
+    background: rgba(0, 0, 0, .5);
+  }
+  .drawer-backdrop[hidden] { display: none; }
+}

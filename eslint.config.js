@@ -15,6 +15,10 @@ const SHARED_GLOBALS = [
   'BoardInput',
   // core/assist.js
   'Guide', 'RULES',
+  // core/clock.js
+  'LocalClock',
+  // core/a11y.js
+  'A11y',
   // core/recover.js
   'GameRecovery', 'GAME_LABELS',
   // core/net-status.js
